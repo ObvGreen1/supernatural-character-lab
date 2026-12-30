@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "supernatural_character_lab",
+  "version": "${version}",
+  "name": "Supernatural Character Lab",
+  "description": "Development tool for previewing your own Blockbench character models.",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["dev.supernatural.lab.Lab"],
+    "client": ["dev.supernatural.lab.client.LabClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "~26.3",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}
