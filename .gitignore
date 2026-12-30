@@ -42,3 +42,6 @@ replay_*.log
 # models and logs stay local
 *.bbmodel
 *-log.txt
+
+# private task brief
+UPDATE.md
