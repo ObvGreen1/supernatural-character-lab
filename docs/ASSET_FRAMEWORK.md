@@ -3,6 +3,12 @@
 This document describes what the asset framework implements today. Anything not listed here as
 implemented is either under **Current limitations** or **Future extension points** below.
 
+**Maturity:** this is a development preview tool, not a production-ready general asset pipeline.
+The unit suite and the development-client GameTest have been run on this branch; gameplay,
+dedicated-server operation, production performance and features listed under limitations remain
+unverified or unimplemented. Claims in this repository are limited to what has actually been
+executed and described below.
+
 ## 1. Architecture overview
 
 The code is split so that geometry, metadata, animation and validation do not depend on Minecraft
@@ -14,8 +20,9 @@ rendering classes:
 | `dev.supernatural.lab.model.material.Material` | Parses and stores material definitions (type, colour, alpha, side mode, roughness/metallic, emissive flag/colour). |
 | `dev.supernatural.lab.asset.Asset` | Reads one asset folder's `asset.json`, discovers variants, parses states/animations/materials/attachments and validates metadata against a model. |
 | `dev.supernatural.lab.asset.Assets` | Registry, category/legacy discovery, background model prefetch, parsed-model cache, reload generation counter and synchronous/command lookup. |
-| `dev.supernatural.lab.asset.AssetBounds` | Block-space bounds derived from model geometry plus scale, unit conversion, rotation, offset and optional explicit bounds. |
-| `dev.supernatural.lab.asset.AssetAttachment` | Named attachment point with component reference and local transform. |
+| `dev.supernatural.lab.asset.AssetBounds` | Block-space bounds derived from model geometry plus scale, unit conversion, rotation, offset and optional explicit bounds; centring shift shared by entity dimensions and renderer. |
+| `dev.supernatural.lab.asset.AssetPlacement` | Pure world placement matrix for a preview entity (position, yaw, centring, asset scale/rotation/offset), used by attachment world transforms. |
+| `dev.supernatural.lab.asset.AssetAttachment` | Named attachment point with component reference, local transform and world-space transform API. |
 | `dev.supernatural.lab.animation.Animation` | Keyframe tracks, interpolation, loop/speed sampling. |
 | `dev.supernatural.lab.animation.AnimationController` | Per-preview playback state: start, stop, reset, pause, resume, speed. |
 | `dev.supernatural.lab.animation.PoseLibrary` | Built-in character poses (`idle`, `tpose`, `walk`, `sit`) evaluated through the same motion path as keyframes. |
@@ -29,16 +36,24 @@ rendering classes:
 
 1. `/spasset reload` rescans folders with `asset.json` only. Model geometry and embedded PNGs are
    not parsed on the render thread.
-2. `Assets.reload()` increments the volatile generation, clears parsed-model caches, and queues
-   every variant on a small daemon worker pool.
-3. `RenderCache` decodes PNG images on worker threads into `NativeImage` buffers. `prepare()` is
-   called on the render thread, uploads those images as `DynamicTexture`s and registers them under
-   internal `supernatural_character_lab:preview/<n>` identifiers.
-4. When the generation changes, stale registered textures are released, cached render data is
-   dropped and any in-flight worker results close their native images instead of uploading.
-5. Every asset has one texture registration per model texture. Missing or undecodable textures
-   fall back to a shared white texture instead of crashing. Models with no faces use the grey
-   placeholder mannequin and report the reason.
+2. `Assets.reload()` increments the volatile generation and, under the cache lock, clears the
+   parsed-model cache before queuing every variant on a small daemon worker pool. Workers commit a
+   result only if their generation and asset instance are still current, so a slow old reload can
+   never poison the new cache.
+3. Model parsing and PNG validation/decoding run on those worker threads. `RenderCache` then
+   decodes the already-validated PNG bytes into `NativeImage` buffers on its own worker pool. Its
+   `prepare()` call on the render thread is non-blocking while a worker is in flight; once ready it
+   uploads images as `DynamicTexture`s and registers them under internal
+   `supernatural_character_lab:preview/<n>` identifiers on the render thread.
+4. Images are content-addressed by a SHA-256 digest of their PNG bytes. Identical textures shared
+   by several assets, variants or texture slots are uploaded once per generation; later users close
+   their duplicate `NativeImage` and reuse the registered identifier.
+5. When the generation changes, stale registered textures are released, cached render data is
+   dropped and any in-flight worker results close their native images instead of uploading. The
+   shared white fallback texture lives for the client session.
+6. Missing, undecodable or corrupt textures fall back to the shared white texture and log/report a
+   useful error instead of crashing. Models with no faces use the grey placeholder mannequin and
+   report the reason.
 
 No filesystem reads, JSON parsing or PNG decoding occur in the renderer's per-frame path.
 
@@ -92,7 +107,8 @@ duplicate UUIDs, outliner references to missing elements, elements not reachable
 outliner, missing cube `from`/`to`, unknown face names, missing texture indices, missing,
 non-finite or wrong-size UVs, degenerate zero-area faces, mesh faces with missing vertices or
 fewer than three corners, unsupported element types (for example `locator`), zero component scale
-axes, invalid base64 PNG data and PNG headers that are not valid PNG images.
+axes, invalid base64 PNG data, PNG headers that are not valid PNG images and PNG files whose
+  pixel data cannot actually be decoded (`ImageIO.read` validation).
 
 Elements with `visibility: false` or `export: false` are intentionally skipped as hidden authoring
 data and are not errors. Group names are lowercased and sanitised to component IDs; duplicate
@@ -138,8 +154,12 @@ importer is listed under future extension points.
 - The renderer turns the entity by `180 - entityYaw` around Y so that a resting north-facing model
   faces the same direction as a Minecraft entity with that yaw. Legacy characters keep their
   original front orientation.
-- Preview placement lifts the entity so the asset's `minY` sits on the spawn position
-  (`y - bounds.minY`). Bounds are in blocks relative to the entity origin.
+- Preview placement centres the asset's horizontal footprint on the entity origin and puts the
+  asset's lowest point at the entity Y coordinate. The shared shift is
+  `(-(minX+maxX)/2, -minY, -(minZ+maxZ)/2)`; spawn commands place the entity at the requested
+  block position without a per-model vertical correction, and the renderer applies the same shift
+  before asset offset, rotation and scale. Bounds remain raw block-space extents before this
+  preview centring shift; `AssetBounds.centered()` applies it when needed.
 
 ## 5. Scale, dimensions, origin and bounds
 
@@ -157,9 +177,17 @@ Optional metadata can add or replace bounds:
 - `explicit bounds` are translated by the asset offset and unioned with the computed model bounds,
   so a too-small explicit box cannot cause geometry to be culled.
 
-`PreviewEntity.getDimensions()` uses the same bounds for its width and height. The renderer's
-frustum culling box uses the bounds plus a margin for rotation/animation. Animated or swinging
-components are therefore not culled just because the entity collision/selection box is small.
+`PreviewEntity.getDimensions()` uses the same centred bounds: entity height is the full bounds
+height and its square horizontal box uses `max(width, depth)`, enclosing the exact rendered
+footprint whose bottom-centre is at the entity origin. This lets a vehicle with a non-zero origin
+and a humanoid character share the same placement rule without sinking or floating. The renderer
+applies the identical centring shift before scale/rotation/offset, so the entity AABB and drawn
+model agree.
+
+The renderer's frustum culling box is centred on the entity, spans the full vertical bounds plus
+a margin, and uses the horizontal radius (half diagonal) plus margin so rotation at any yaw and
+animated/swinging parts are not culled. This is intentionally at least as large as the entity
+collision/selection box.
 
 ## 6. Material system
 
@@ -204,10 +232,17 @@ Render type mapping:
 | `cutout`, double-sided | `entityCutout` |
 | `cutout`, single-sided | `entityCutoutCull` |
 | `emissive`, opaque | full-bright `entityCutout` / `entityCutoutCull` |
-| `emissive` with alpha/translucent | full-bright translucent render type |
+| `emissive` with alpha/translucent, double-sided | full-bright `entityTranslucent` |
+| `emissive` with alpha/translucent, single-sided | full-bright `entityTranslucentCull` |
 
-Shading uses per-face normals transformed by the component matrix and the entity's current
-block/sky light; emissive faces override light to full brightness.
+Face normals are transformed with the inverse-transpose of each component's model transform
+(precomputed per node per frame), so non-uniform scale on a node or asset keeps normals correct
+instead of skewing them like a plain direction transform. Shading uses those normals and the
+entity's current block/sky light; emissive faces override light to full brightness (`0xF000F0`).
+Emissive materials only make their own faces full-bright; they do not illuminate surrounding blocks,
+entities or world geometry. Alpha is multiplied into vertex colour; translucent materials use
+Minecraft's translucent entity render types for sorting, and `doubleSided: false` selects the
+culling variants where available. This is a Minecraft-compatible approximation, not PBR.
 
 ## 7. Texture requirements
 
@@ -215,10 +250,13 @@ block/sky light; emissive faces override light to full brightness.
   folder are supported.
 - Every texture has its own resolution; UVs are normalised using the model `resolution` or the
   texture's `uv_width`/`uv_height`.
-- Missing, empty, invalid-base64 or non-PNG textures are reported during parsing/validation and
-  rendered with the shared white fallback texture.
+- Missing, empty, invalid-base64, non-PNG or corrupt-pixel PNG textures are reported during
+  parsing/validation (validation actually decodes pixel data, not just the header) and rendered
+  with the shared white fallback texture.
 - PNG decoding failures during render preparation are logged and also fall back to white.
-- Reloading releases every `DynamicTexture` registered for previous generations.
+- Reloading releases every `DynamicTexture` registered for previous generations. Identical PNG
+  bytes are hashed and share one registered texture per generation, including across assets and
+  variants, avoiding duplicate uploads.
 - `model.textures` preserves multiple textures per model; each face references one texture index.
 
 ## 8. Component hierarchy
@@ -302,8 +340,9 @@ Named animations live under `animations` in `asset.json`:
 - Animations are evaluated by pure classes with no rendering dependency. `PreviewEntity` owns an
   `AnimationController`; `/spasset` updates synced playback fields and the controller advances on
   client ticks. `start` resets to time 0, `stop` clears the animation, `reset` restarts from
-  frame 0 while keeping speed, `pause`/`resume` freeze and continue playback, and `speed` accepts
-  0.01–16.
+  frame 0 while keeping the animation and speed, `pause`/`resume` freeze and continue playback,
+  and `speed` accepts 0.01–16. Playback time is independent of entity age. The client tick that
+  receives a start/reset epoch change skips advancement so the first rendered frame is frame 0.
 - Poses (`idle`, `tpose`, `walk`, `sit`) use the same motion composition path and now include
   `head`, `neck`, arms, legs and a neutral body. They are not implemented as renderer sine waves.
 
@@ -324,10 +363,18 @@ Attachments are named transforms on a component:
 `component` is required and validated against the loaded model. `position`, `rotation` (degrees)
 and `scale` are local offsets applied after the component's current transform. `AssetAttachment`
 exposes `transform(model, motion)` (including current state/animation motion) and
-`restTransform(model)`. `/spasset info` lists attachment components and local transforms.
+`restTransform(model)`, plus `worldTransform(model, motion, placement)` and
+`worldRestTransform(model, placement)`. The placement is an `AssetPlacement` containing entity
+position/yaw, bounds centring shift and the asset's scale/units/rotation/offset; it mirrors the
+renderer's matrix exactly. Parent hierarchy, component motion and the local attachment TRS are
+all composed, so the result is a world-space matrix for any named point.
+`/spasset info` lists attachment components and local transforms.
 
-Attachments are declared, validated and transform-queryable. Spawning or equipment items at an
-attachment point is not implemented; see limitations.
+Unit test `boundsCenteringAndWorldAttachmentTransformsAgree` demonstrates the API with a small
+nested object (rotating root, child `arm`, attachment with local TRS) and verifies world-space
+points with and without component motion. Demo assets also exercise `vehicle_driver` and
+`lampshade_mount` attachments in the GameTest. Attachments remain transform queries; spawning or
+equipment items at them is not implemented; see limitations.
 
 ## 11. Asset folder structure and metadata
 
@@ -548,22 +595,25 @@ Run `gradlew.bat test` (or `gradlew.bat build`). Tests use JUnit 5 only; no extr
 Coverage includes:
 
 - `ModelParsingTest`: cubes, rotations/origins, multiple cubes, multiple textures, per-face UVs
-  and UV rotation, triangles/quads, quad untangling, normals, nested groups, UUID problems,
-  missing/unknown faces, texture index/UV errors, degenerate geometry, unsupported types,
-  external texture containment and invalid PNG headers, role aliases.
+  and UV rotation, triangles/quads, quad untangling, normals, inverse-transpose normal matrix
+  under non-uniform scale, nested groups, UUID problems, missing/unknown faces, texture index/UV
+  errors, degenerate geometry, unsupported types, external texture containment, invalid PNG
+  headers and corrupt PNG pixel data, role aliases, group visibility parsing and malformed
+  visibility reporting.
 - `MetadataAndBoundsTest`: full metadata parsing, materials/colours/alpha/emissive, explicit
-  dimensions and `min`/`max` bounds, scale/units/rotation/offset bounds, component hierarchy and
-  pivot propagation, component visibility/state/material override parsing and inheritance,
-  attachment transforms with motion, invalid metadata reports, variant precedence, bulk assets
-  and large meshes.
-- `ModelParsingTest` also covers group visibility parsing and malformed visibility reporting.
+  dimensions and `min`/`max` bounds, scale/units/rotation/offset bounds, bounds centring and
+  model-above/below/around-origin cases, component hierarchy and pivot propagation, component
+  visibility/state/material override parsing and inheritance, attachment transforms with motion,
+  world-space attachment transforms via `AssetPlacement` with a small test object, invalid
+  metadata reports, variant precedence, bulk assets and large meshes.
 - `AnimationTest`: linear/step/smooth, looping/non-looping, position/scale, speed, invalid
-  animation rejection, controller start/stop/reset/pause/resume/speed, pose library including
-  legs, arms, neck and non-humanoid components.
+  animation rejection, controller start/stop/reset/pause/resume/speed including reset keeping the
+  animation active and first-frame sampling, pose library including legs, arms, neck and
+  non-humanoid components.
 - `AssetRegistryTest`: folder initialisation, legacy slots, reload generation/cache
   invalidation, broken/missing model fallback.
-- `AssetTest`: original regression tests, legacy CHR slot registration and optional real-model
-  parsing.
+- `AssetTest`: original regression tests, legacy CHR slot registration, and the optional legacy
+  compatibility audit.
 
 To verify real legacy assets, set `LAB_MODELS` to the models directory and run tests with a
 fresh Gradle daemon:
@@ -573,27 +623,45 @@ $env:LAB_MODELS = 'C:\path\to\config\supernatural_character_lab\models'
 ./gradlew.bat test --no-daemon --rerun-tasks
 ```
 
-The optional `existingModelsLoad` test parses every `.bbmodel` under that folder, asserts each
-has faces and prints the file/problem counts. It does not modify the files.
+The optional `existingModelsLoad` test audits every `.bbmodel` under `LAB_MODELS`: it verifies
+CHR-001..CHR-025 are present, parses each model with zero validation problems, decodes every
+embedded/external PNG pixel buffer, checks UVs are finite and non-degenerate, checks the required
+character roles exist, checks upright proportions and vertical placement, checks left/right arm
+pivots, exercises head/arm/leg poses through `PoseLibrary` transforms, and reports multi-variant
+IDs (CHR-019/023/024/025). Any failure fails the test with the offending model and reason; nothing
+is silently replaced with a placeholder. The source folder is only read.
 
 ### In-game game test
 
-`gradlew.bat runClientGameTest` starts the development client, generates original demo assets
-under the run config, spawns them and writes screenshots to
+`build.gradle` enables Fabric's client GameTest source set with `enableGameTests = true`, so
+`gradlew.bat runClientGameTest` is the configured GameTest task. It starts the development client,
+generates original demo assets under the run config, spawns them and writes screenshots to
 `build/run/clientGameTest/screenshots`. The generated demos are:
 
 - `VEH-900`: large truck-sized vehicle with nested `body` hierarchy (`hood`, `door_left`,
   `door_right`, `wheel_1..4`), glass/emissive/paint materials, door/hood states, wheel roll
   animation, two attachment points.
 - `PROP-900`: multi-component lamp with mesh pyramid, translucent glass, emissive core, nested
-  hierarchy and spin animation.
+  hierarchy, spin animation and `lampshade_mount` attachment.
 - `BLD-900`: large room section to test culling from the entity origin and from an edge view.
 
-The game test exercises `/spasset spawn/info/component set/animation/pause/reset/resume/speed/
-stop/list/remove` and `/spchar spawn/pose/reload/remove`. It also covers day/night emissive
-rendering and frames at different animation times. The generated files are a worked example of
-the folder and metadata formats. Game-test verification is only claimed when that task has
-actually been run and its screenshots/log inspected.
+Before spawning, `verifyDemos()` asserts vehicle dimensions/components/hierarchy/materials/wheel
+animation, door pivot preservation and rotation, attachment world transforms, prop mesh/material
+override/spin/attachment, and large building bounds. The in-world test asserts spawn counts,
+entity bounding boxes against shared centred bounds, removal, showcase counts, reload generation
+increment and preview survival, plus screenshot capture for:
+
+- `/spasset` commands: `spawn`, `info`, `component list`, `component set` (open and rest),
+  `animation`, `animation speed`, `animation pause`, `animation reset`, `animation resume`,
+  `animation stop`, `list`, `showcase`, `remove`, `remove all`, plus day/night lighting.
+- `/spchar` commands: `spawn <id> <count>`, `list`, `info`, `pose`, `showcase`, `remove`,
+  `reload`, plus post-reload rendering.
+- Vehicle closed/open/paused/side/night views, prop animation frames and night view, building and
+  edge-of-building culling views, full asset showcase and legacy character showcase.
+
+The generated files are a worked example of the folder and metadata formats. Game-test
+verification is only claimed when that task has actually been run and its screenshots/log
+inspected.
 
 When `LAB_MODELS` points at a legacy models folder before `runClientGameTest`, the test copies
 `CHR-NNN/*.bbmodel` files into the disposable run config (read-only for the source folder) so
@@ -607,13 +675,14 @@ placeholder. Without `LAB_MODELS`, the placeholder mannequin is used.
 - No in-game browsing/inspection GUI. The command interface (`/spasset`) and `/spasset info`
   were prioritised to keep the renderer core reliable; the world preview entity itself is the
   inspection surface. A GUI remains an extension point.
-- Attachment points are metadata/transforms only; no command or gameplay code attaches spawned
-  items or entities to them.
+- Attachments expose local and world-space transforms (with component motion and placement), but
+  no command or gameplay code spawns or attaches spawned items or entities to them.
 - Normal maps, standalone emissive textures, roughness and metallic maps are not rendered.
   Roughness/metallic values are stored and displayed only.
 - Shadows are not custom-rendered for preview entities; the preview is a static, non-colliding,
   non-damageable entity and relies on vanilla entity rendering defaults.
-- Animations advance once per client tick (20 Hz) without sub-tick partial interpolation.
+- Animations advance once per client tick (20 Hz) without sub-tick partial interpolation; the
+  first frame after start/reset is shown without advancing.
 - Component visibility/material overrides are static metadata resolved on reload, not live
   runtime toggles or animated channels; states/animations cover transforms only.
 - `bounds`/`dimensions` are authored in blocks; there is no automatic mesh decomposition or
@@ -648,7 +717,10 @@ placeholder. Without `LAB_MODELS`, the placeholder mannequin is used.
 - Keep animation evaluation and model parsing independent of Minecraft so they are unit-testable.
 - Use the generation counter plus a render-thread `RenderCache` to make reload safe: worker
   threads parse/decode, the render thread registers/releases GPU textures.
-- Use block-space `AssetBounds` for both entity dimensions and culling/mesh placement so large
-  assets agree everywhere.
+- Use block-space `AssetBounds` plus one shared centring shift for entity dimensions, culling,
+  renderer placement and attachment world transforms so large and off-origin assets agree
+  everywhere.
+- Deduplicate GPU texture uploads by PNG content digest per generation, and transform normals
+  with the inverse-transpose so non-uniform scale stays lit correctly.
 - Default materials to `doubleSided` cutout to preserve the visual behaviour of the original
   character lab while allowing stricter culling and translucency per material.

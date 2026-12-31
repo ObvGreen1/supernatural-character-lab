@@ -19,6 +19,7 @@ import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.world.phys.AABB;
+import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 
@@ -32,6 +33,8 @@ public class PreviewRenderer extends EntityRenderer<PreviewEntity, PreviewRender
         Map<String, String> states;
         float yaw;
     }
+
+    private record NodeTransform(Matrix4f position, Matrix3f normal) {}
 
     public PreviewRenderer(EntityRendererProvider.Context context) {
         super(context);
@@ -60,9 +63,10 @@ public class PreviewRenderer extends EntityRenderer<PreviewEntity, PreviewRender
         Asset asset = Assets.all().get(entity.get(PreviewEntity.ASSET));
         if (asset == null) return super.getBoundingBoxForCulling(entity, partialTick);
         Assets.Loaded loaded = Assets.peek(asset.id(), entity.get(PreviewEntity.VARIANT));
-        AssetBounds bounds = loaded == null ? asset.bounds(null) : loaded.bounds();
-        double reach = Math.max(Math.abs(bounds.minX()), Math.max(Math.abs(bounds.maxX()),
-                Math.max(Math.abs(bounds.minZ()), Math.abs(bounds.maxZ())))) + 2;
+        AssetBounds bounds = (loaded == null ? asset.bounds(null) : loaded.bounds()).centered();
+        // Use the horizontal radius (half diagonal) so any entity yaw keeps the whole model in the
+        // culling box, plus a margin for animated parts that swing beyond the rest pose.
+        double reach = bounds.radiusXZ() + 2;
         return new AABB(entity.getX() - reach, entity.getY() + bounds.minY() - 2, entity.getZ() - reach,
                 entity.getX() + reach, entity.getY() + bounds.maxY() + 2, entity.getZ() + reach);
     }
@@ -99,9 +103,16 @@ public class PreviewRenderer extends EntityRenderer<PreviewEntity, PreviewRender
         for (Model.Node node : prepared.model().nodes.values()) {
             Model.transform(node, n -> motion(asset, state, n), matrices);
         }
+        Map<Model.Node, NodeTransform> transforms = new HashMap<>();
+        for (var entry : matrices.entrySet()) {
+            transforms.put(entry.getKey(), new NodeTransform(entry.getValue(), Model.normalMatrix(entry.getValue())));
+        }
         stack.pushPose();
         // Blockbench models face north (-Z); turn them to the entity yaw.
         stack.rotateDegrees(Axis.YP, 180 - state.yaw);
+        // Entity origin is the bottom-centre of the bounded model, matching getDimensions().
+        Vector3f shift = prepared.bounds().centeringShift();
+        stack.translate(shift.x, shift.y, shift.z);
         Vector3f modelScale = asset == null ? new Vector3f(1) : asset.scaleVector();
         float unit = asset == null ? 1f / 16f : asset.unitsPerBlock();
         if (asset != null) {
@@ -112,18 +123,20 @@ public class PreviewRenderer extends EntityRenderer<PreviewEntity, PreviewRender
         }
         stack.scale(modelScale.x / unit, modelScale.y / unit, modelScale.z / unit);
         Matrix4f identity = new Matrix4f();
+        Matrix3f identityNormal = new Matrix3f();
         for (RenderCache.Batch batch : prepared.batches()) {
             int textureIndex = batch.texture();
             Material material = batch.material();
-            RenderCache.Prepared resource = prepared;
-            var texture = RenderCache.texture(resource, textureIndex);
+            var texture = RenderCache.texture(prepared, textureIndex);
             RenderType type = RenderCache.renderType(material, texture);
             int light = material.lit() ? 0xF000F0 : state.lightCoords;
             collector.submitCustomGeometry(stack, type, (pose, buffer) -> {
                 Vector3f p = new Vector3f(), n = new Vector3f();
                 for (Model.Face face : batch.faces()) {
-                    Matrix4f m = face.node() == null ? identity : matrices.get(face.node());
-                    m.transformDirection(n.set(face.normal())).normalize();
+                    NodeTransform transform = face.node() == null ? null : transforms.get(face.node());
+                    Matrix4f m = transform == null ? identity : transform.position();
+                    Matrix3f normalMatrix = transform == null ? identityNormal : transform.normal();
+                    normalMatrix.transform(face.normal(), n).normalize();
                     int color = material.tint(face.color());
                     // The buffer takes quads, so a triangle repeats its last corner.
                     for (int i = 0; i < 4; i++) {

@@ -13,11 +13,13 @@ Full technical reference: [docs/ASSET_FRAMEWORK.md](docs/ASSET_FRAMEWORK.md).
   Install the JAR with Fabric Loader and Fabric API.
 - `gradlew.bat test` runs the unit tests (JUnit 5 only, no extra dependencies).
 - `gradlew.bat runClient` starts the development client. Cheats must be on to use commands.
-- `gradlew.bat runClientGameTest` generates original demo assets, spawns vehicles/props/buildings
-  and a character placeholder, exercises commands, and writes screenshots to
+- `gradlew.bat runClientGameTest` (configured in `build.gradle` with `enableGameTests = true`)
+  generates original demo assets, verifies demo dimensions/components/attachments, spawns
+  vehicles/props/buildings and characters, asserts command results and writes screenshots to
   `build\run\clientGameTest\screenshots`.
-- Set `LAB_MODELS` to a models folder before `gradlew.bat test --no-daemon --rerun-tasks` to parse
-  and report on every `.bbmodel` in your legacy character folder.
+- Set `LAB_MODELS` to a models folder before `gradlew.bat test --no-daemon --rerun-tasks` to run
+  the full compatibility audit of CHR-001..CHR-025: parsing, PNG decoding, UVs, hierarchy, roles,
+  proportions, poses and multiple variants.
 
 ## Folders (under `config\supernatural_character_lab\`)
 
@@ -81,7 +83,8 @@ technical reference for the explicit rationale.
 - Materials are keyed by texture name. Types: `cutout` (default), `opaque`, `translucent`,
   `emissive`. Objects also accept `color`, `alpha`, `doubleSided`, `roughness`, `metallic` and
   `emissive`/`emissive_color`. Roughness/metallic are stored for future shading and shown in
-  `info`; emissive renders at full brightness.
+  `info`; emissive renders at full brightness only on its own faces and does not light the world.
+  Rendering is vanilla entity shading, not PBR.
 - Components support `visible` (also Blockbench group visibility), a `material` override naming
   an entry in `materials` (inherited by descendants; textures stay unchanged), and named state
   presets.
@@ -106,13 +109,18 @@ technical reference for the explicit rationale.
 `/spchar` keeps `list`, `spawn`, `info`, `pose`, `showcase`, `remove` and `reload` for legacy
 and new characters.
 
+This is a development preview tool, not a production-ready general asset pipeline. Verification is
+limited to the unit suite and the development-client GameTest described above; gameplay and
+dedicated-server use are not tested.
+
 ## Known limitations (summary)
 
 - GLB/glTF is not implemented or claimed; export `.bbmodel` from Blockbench. Rationale and future
   extension point are documented in [docs/ASSET_FRAMEWORK.md](docs/ASSET_FRAMEWORK.md#3-supported-model-formats-and-glbgltf-decision).
 - `.bbmodel` animations are not imported; define keyframes in `asset.json`.
 - No GUI inspection screen; command-based inspection is implemented.
-- Attachment points are declared/validated/transformable but not yet used to spawn equipment.
+- Attachment points are declared/validated and expose local and world-space transforms, but are
+  not yet used to spawn equipment or attached entities.
 - Normal maps, standalone emissive textures and rendered roughness/metallic are not supported.
   Roughness/metallic are stored/displayed only. Preview shadows/collision use vanilla defaults
   (previews are static and non-colliding).

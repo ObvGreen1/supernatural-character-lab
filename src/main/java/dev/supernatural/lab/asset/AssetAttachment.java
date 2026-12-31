@@ -21,4 +21,13 @@ public record AssetAttachment(String component, Vector3f position, Vector3f rota
     public Matrix4f restTransform(Model model) {
         return transform(model, node -> null);
     }
+
+    /** Attachment transform in world space for a placed preview entity (position, yaw, scale, offset). */
+    public Matrix4f worldTransform(Model model, Function<Model.Node, Model.Motion> motion, AssetPlacement placement) {
+        return placement.worldMatrix().mul(transform(model, motion));
+    }
+
+    public Matrix4f worldRestTransform(Model model, AssetPlacement placement) {
+        return worldTransform(model, node -> null, placement);
+    }
 }

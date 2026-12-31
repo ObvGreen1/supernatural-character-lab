@@ -1,9 +1,13 @@
 package dev.supernatural.lab.model;
 
 import com.google.gson.*;
+import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -125,6 +129,9 @@ public final class Model {
                     png = null;
                 } else if (png != null && !validPng(png)) {
                     model.problems.add("texture " + name + " is not a valid PNG image");
+                    png = null;
+                } else if (png != null && !decodablePng(png)) {
+                    model.problems.add("texture " + name + " could not be decoded as a PNG image");
                     png = null;
                 }
                 model.textures.add(new Texture(name, png));
@@ -561,7 +568,15 @@ public final class Model {
                 (float) Math.toRadians(degrees.x));
     }
 
-    /** Checks the PNG signature and IHDR header without decoding pixels. */
+    /** Inverse-transpose of a transform's upper-left 3x3, for normals under non-uniform scale. */
+    public static Matrix3f normalMatrix(Matrix4f transform) {
+        Matrix3f normal = new Matrix3f(transform);
+        if (Math.abs(normal.determinant()) > 1e-12f) normal.invert().transpose();
+        else normal.identity();
+        return normal;
+    }
+
+    /** Checks the PNG signature and IHDR header, then actually decodes the pixel data. */
     private static boolean validPng(byte[] data) {
         if (data.length < 24) return false;
         byte[] signature = {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
@@ -570,6 +585,15 @@ public final class Model {
         int width = ((data[16] & 255) << 24) | ((data[17] & 255) << 16) | ((data[18] & 255) << 8) | (data[19] & 255);
         int height = ((data[20] & 255) << 24) | ((data[21] & 255) << 16) | ((data[22] & 255) << 8) | (data[23] & 255);
         return width > 0 && height > 0;
+    }
+
+    private static boolean decodablePng(byte[] data) {
+        try {
+            BufferedImage image = ImageIO.read(new ByteArrayInputStream(data));
+            return image != null && image.getWidth() > 0 && image.getHeight() > 0;
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
     }
 
     private static boolean off(JsonObject o, String key, List<String> problems, String where) {

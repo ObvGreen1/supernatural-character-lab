@@ -1,9 +1,21 @@
 package dev.supernatural.lab.test;
 
+import dev.supernatural.lab.PreviewEntity;
+import dev.supernatural.lab.asset.Asset;
+import dev.supernatural.lab.asset.AssetBounds;
+import dev.supernatural.lab.asset.AssetPlacement;
 import dev.supernatural.lab.asset.Assets;
+import dev.supernatural.lab.client.render.RenderCache;
+import dev.supernatural.lab.model.Model;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
+import org.joml.Matrix4f;
+import org.joml.Vector3f;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -25,15 +37,18 @@ public class LabTest implements FabricClientGameTest {
             throw new AssertionError(e);
         }
         Assets.reload();
+        verifyDemos();
         try (var world = context.worldBuilder().create()) {
             context.waitTicks(60);
-            var server = world.getServer();
+            TestServerContext server = world.getServer();
             String run = "execute as @p at @p rotated 0 0 run ";
             server.runCommand("gamemode spectator @p");
             server.runCommand("time set noon");
             server.runCommand("tp @p ~ ~2 ~ 0 15");
 
             server.runCommand(run + "spasset spawn VEH-900");
+            require(previewCount(server) == 1, "spasset spawn VEH-900 should spawn one preview");
+            assertEntityBounds(server, "VEH-900", "default");
             server.runCommand(run + "spasset info VEH-900");
             server.runCommand(run + "spasset component list VEH-900");
             shot(context, "vehicle_closed");
@@ -56,13 +71,16 @@ public class LabTest implements FabricClientGameTest {
             shot(context, "vehicle_night");
             server.runCommand("time set noon");
             server.runCommand("tp @p ~-7 ~ ~-7 0 15");
-            server.runCommand(run + "spasset remove all");
+            server.runCommand(run + "spasset remove");
+            require(previewCount(server) == 0, "spasset remove should remove nearby previews");
 
             server.runCommand(run + "spasset spawn PROP-900");
+            require(previewCount(server) == 1, "spasset spawn PROP-900 should spawn one preview");
             server.runCommand(run + "spasset list props");
             server.runCommand(run + "spasset animation PROP-900 spin");
             server.runCommand(run + "spasset info PROP-900");
             server.runCommand(run + "spasset component list PROP-900");
+            server.runCommand(run + "spasset component set PROP-900 band rest");
             shot(context, "prop_frame_a");
             context.waitTicks(13);
             context.takeScreenshot("prop_frame_b");
@@ -73,6 +91,7 @@ public class LabTest implements FabricClientGameTest {
             shot(context, "prop_night");
             server.runCommand("time set noon");
             server.runCommand(run + "spasset remove all");
+            require(previewCount(server) == 0, "spasset remove all should clear previews");
 
             server.runCommand(run + "spasset spawn BLD-900");
             server.runCommand(run + "spasset info BLD-900");
@@ -82,15 +101,159 @@ public class LabTest implements FabricClientGameTest {
             shot(context, "building_edge");
             server.runCommand("tp @p ~ ~ ~ 0 15");
             server.runCommand(run + "spasset remove all");
+            // VEH-900, PROP-900 and BLD-900 each embed six identical 16x16 solid-colour textures;
+            // content hashing must upload only those six distinct images, not eighteen.
+            context.runOnClient(minecraft -> require(RenderCache.registeredTextureCount() == 6,
+                    "expected 6 deduplicated textures after demo renders, got "
+                            + RenderCache.registeredTextureCount()));
+
+            server.runCommand(run + "spasset showcase");
+            int expectedAll = Assets.all().values().stream().mapToInt(a -> a.variants().size()).sum();
+            require(previewCount(server) == expectedAll,
+                    "spasset showcase count " + previewCount(server) + " != " + expectedAll);
+            server.runCommand("tp @p ~ ~10 ~ 0 65");
+            context.waitTicks(80);
+            context.takeScreenshot("showcase_all");
+            server.runCommand("tp @p ~ ~-10 ~ 0 15");
+            server.runCommand(run + "spasset remove all");
+
+            server.runCommand(run + "spchar showcase");
+            int expectedChars = Assets.all().values().stream()
+                    .filter(a -> a.id().startsWith("CHR-"))
+                    .mapToInt(a -> a.variants().size()).sum();
+            require(previewCount(server) == expectedChars,
+                    "spchar showcase count " + previewCount(server) + " != " + expectedChars);
+            server.runCommand("tp @p ~ ~8 ~ 0 45");
+            context.waitTicks(80);
+            context.takeScreenshot("legacy_showcase");
+            server.runCommand("tp @p ~ ~-8 ~ 0 15");
+            server.runCommand(run + "spchar remove");
+            require(previewCount(server) == 0, "spchar remove should clear previews");
 
             server.runCommand(run + "spchar spawn CHR-001 3");
+            server.runCommand(run + "spchar list");
+            server.runCommand(run + "spchar info CHR-001");
+            require(previewCount(server) == 3, "spchar spawn CHR-001 3 should spawn three previews");
             server.runCommand(run + "spchar pose CHR-001 walk");
             shot(context, "mannequin_walk");
             server.runCommand(run + "spchar pose CHR-001 tpose");
+            int generationBefore = Assets.generation;
             server.runCommand(run + "spchar reload");
+            require(Assets.generation > generationBefore, "spchar reload should reload assets");
+            require(previewCount(server) == 3, "reload should keep existing previews");
+            String legacyModels = System.getenv("LAB_MODELS");
+            if (legacyModels != null && !legacyModels.isBlank()) {
+                Assets.Loaded reloadedChr = Assets.model("CHR-001", "default");
+                require(!reloadedChr.placeholder() && reloadedChr.problems().isEmpty(),
+                        "CHR-001 should reload cleanly: " + reloadedChr.problems());
+                assertEntityBounds(server, "CHR-001", "default");
+            }
             shot(context, "mannequin_tpose_after_reload");
             server.runCommand(run + "spchar remove");
         }
+    }
+
+    private static void verifyDemos() {
+        // Vehicle: dimensions, nested components, door pivot, materials, animation and attachments.
+        Asset vehicleAsset = Assets.all().get("VEH-900");
+        require(vehicleAsset != null, "VEH-900 missing");
+        Assets.Loaded vehicle = Assets.model("VEH-900", "default");
+        require(!vehicle.placeholder() && vehicle.problems().isEmpty(), "VEH-900 invalid: " + vehicle.problems());
+        AssetBounds vb = vehicle.bounds();
+        require(vb.width() >= 2.0f && vb.height() >= 1.5f && vb.depth() >= 3.5f,
+                "VEH-900 dimensions too small: " + vb);
+        Model vm = vehicle.model();
+        for (String part : new String[]{"body", "hood", "door_left", "door_right",
+                "wheel_1", "wheel_2", "wheel_3", "wheel_4", "spare"}) {
+            require(vm.nodes.containsKey(part), "VEH-900 missing component " + part);
+        }
+        for (String child : new String[]{"hood", "door_left", "door_right",
+                "wheel_1", "wheel_2", "wheel_3", "wheel_4", "spare"}) {
+            require(vm.nodes.get(child).parent() == vm.nodes.get("body"), child + " should be parented to body");
+        }
+        require("translucent".equals(vehicleAsset.material("glass"))
+                        && !vehicleAsset.materialDef("glass").doubleSided(), "glass should be translucent single-sided");
+        require(vehicleAsset.materialDef("lamp").lit(), "lamp should be emissive");
+        require(!vehicleAsset.componentVisible("spare"), "spare component should be hidden");
+        var roll = vehicleAsset.animate("roll", "wheel_1", 1f);
+        require(roll != null && Math.abs(Math.abs(roll.rotation().x) - 180f) < 0.01f, "wheel roll sample wrong");
+        var doorOpen = vehicleAsset.state("door_left", "open");
+        require(doorOpen != null && doorOpen.rotation().y != 0, "door open state missing");
+        Model.Node door = vm.nodes.get("door_left");
+        Matrix4f doorRest = Model.transform(door, n -> null, new HashMap<>());
+        Matrix4f doorPosed = Model.transform(door,
+                n -> n == door ? doorOpen : null, new HashMap<>());
+        Vector3f pivot = new Vector3f(door.origin());
+        require(doorRest.transformPosition(new Vector3f(pivot)).distance(doorPosed.transformPosition(new Vector3f(pivot))) < 1e-4f,
+                "door rotation should preserve its pivot");
+        Vector3f doorPoint = new Vector3f(pivot).add(0, 0, 8);
+        require(doorRest.transformPosition(new Vector3f(doorPoint)).distance(doorPosed.transformPosition(new Vector3f(doorPoint))) > 1e-3f,
+                "door state should rotate its geometry");
+        var driver = vehicleAsset.attachment("vehicle_driver");
+        require(driver != null, "vehicle_driver attachment missing");
+        AssetPlacement placement = AssetPlacement.of(vehicleAsset, vb, new Vector3f(3, 4, 5), 90);
+        Vector3f mount = driver.worldTransform(vm, n -> null, placement).transformPosition(new Vector3f());
+        require(Float.isFinite(mount.x) && Float.isFinite(mount.y) && Float.isFinite(mount.z),
+                "vehicle_driver world transform is not finite");
+        require(mount.distance(new Vector3f(3, 4, 5)) > 0.5f, "vehicle_driver world transform ignored local position");
+
+        // Prop: mesh parsing, material override, animation and world attachment.
+        Asset propAsset = Assets.all().get("PROP-900");
+        require(propAsset != null, "PROP-900 missing");
+        Assets.Loaded prop = Assets.model("PROP-900", "default");
+        require(!prop.placeholder() && prop.problems().isEmpty(), "PROP-900 invalid: " + prop.problems());
+        require(prop.model().meshes > 0 && prop.bounds().height() >= 2f, "PROP-900 mesh/bounds missing");
+        require("lamp".equals(propAsset.materialOverride(prop.model().nodes.get("band"))),
+                "PROP-900 band should override material to lamp");
+        require(propAsset.animate("spin", "core", 1f).rotation().y != 0, "PROP-900 spin animation missing");
+        var propMount = propAsset.attachment("lampshade_mount");
+        require(propMount != null, "PROP-900 lampshade_mount attachment missing");
+        Vector3f propPoint = propMount.worldTransform(prop.model(), n -> null,
+                AssetPlacement.of(propAsset, prop.bounds(), new Vector3f(1, 2, 3), 0))
+                .transformPosition(new Vector3f());
+        require(Float.isFinite(propPoint.x) && Float.isFinite(propPoint.y) && Float.isFinite(propPoint.z),
+                "PROP-900 attachment world transform is not finite");
+
+        // Building: large bounds must be reported by the shared bounds system.
+        Assets.Loaded building = Assets.model("BLD-900", "default");
+        require(!building.placeholder() && building.problems().isEmpty(), "BLD-900 invalid: " + building.problems());
+        AssetBounds bb = building.bounds();
+        require(bb.width() >= 7.9f && bb.depth() >= 5.9f && bb.height() >= 3.9f,
+                "BLD-900 bounds too small: " + bb);
+    }
+
+    private static void assertEntityBounds(TestServerContext server, String id, String variant) {
+        AssetBounds bounds = Assets.model(id, variant).bounds();
+        server.runOnServer(minecraft -> {
+            PreviewEntity preview = previews(minecraft).stream()
+                    .filter(p -> p.get(PreviewEntity.ASSET).equals(id) && p.get(PreviewEntity.VARIANT).equals(variant))
+                    .findFirst().orElse(null);
+            require(preview != null, "no preview entity for " + id + "/" + variant);
+            var box = preview.getBoundingBox();
+            require(Math.abs(box.getYsize() - bounds.height()) < 0.01,
+                    "entity height " + box.getYsize() + " != bounds height " + bounds.height());
+            require(Math.abs(box.getXsize() - bounds.horizontalSize()) < 0.01,
+                    "entity width " + box.getXsize() + " != bounds footprint " + bounds.horizontalSize());
+            require(Math.abs(preview.getY() - box.minY) < 1e-6, "entity origin is not the bottom of its bounding box");
+        });
+    }
+
+    private static List<PreviewEntity> previews(MinecraftServer server) {
+        List<PreviewEntity> found = new ArrayList<>();
+        for (ServerLevel level : server.getAllLevels()) {
+            for (Entity entity : level.getAllEntities()) {
+                if (entity instanceof PreviewEntity preview) found.add(preview);
+            }
+        }
+        return found;
+    }
+
+    private static int previewCount(TestServerContext server) {
+        return server.computeOnServer(minecraft -> previews(minecraft).size());
+    }
+
+    private static void require(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
     }
 
     private static void shot(ClientGameTestContext context, String name) {
@@ -263,7 +426,8 @@ public class LabTest implements FabricClientGameTest {
         p.box("band", PAINT, -7, 4, -7, 7, 6, 7);
         p.save(assets.resolve("props/PROP-900"), "{\"name\":\"Demo lamp\",\"scale\":1.5," + MATERIALS
                 + ",\"components\":{\"band\":{\"material\":\"lamp\"}},"
-                + "\"animations\":{\"spin\":{\"length\":2,\"tracks\":{\"core\":{\"rotation\":[[0,0,0,0],[2,0,360,0]]}}}}}");
+                + "\"animations\":{\"spin\":{\"length\":2,\"tracks\":{\"core\":{\"rotation\":[[0,0,0,0],[2,0,360,0]]}}}},"
+                + "\"attachments\":{\"lampshade_mount\":{\"component\":\"cap\",\"position\":[0,0,0]}}}");
 
         Builder b = new Builder();
         b.group("shell", "0,0,0");

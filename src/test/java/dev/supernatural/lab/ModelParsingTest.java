@@ -1,6 +1,8 @@
 package dev.supernatural.lab;
 
 import dev.supernatural.lab.model.Model;
+import org.joml.Matrix4f;
+import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -11,7 +13,7 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ModelParsingTest {
-    private static final String PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII=";
+    private static final String PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4XmP4DwQACfsD/YcUtbcAAAAASUVORK5CYII=";
 
     @TempDir Path dir;
 
@@ -148,6 +150,36 @@ class ModelParsingTest {
         assertFalse(m.nodes.get("hidden_group").visible());
         assertTrue(m.nodes.get("bad_group").visible(), "invalid visibility keeps the component visible");
         assertTrue(m.problems.stream().anyMatch(p -> p.contains("visibility must be true or false")), m.problems.toString());
+    }
+
+    @Test
+    void normalMatrixHandlesNonUniformScale() {
+        var normal = Model.normalMatrix(new Matrix4f().scale(2, 1, 1));
+        Vector3f transformed = normal.transform(new Vector3f(1, 1, 0));
+        assertEquals(0.5f, transformed.x, 0.001);
+        assertEquals(1f, transformed.y, 0.001);
+        assertEquals(0f, transformed.z, 0.001);
+    }
+
+    @Test
+    void brokenPngPixelDataIsReportedAtValidation() throws IOException {
+        byte[] png = java.util.Base64.getDecoder().decode(PNG_BASE64);
+        byte[] corrupt = png.clone();
+        // Corrupt a compressed byte inside the IDAT chunk while keeping signature/IHDR intact.
+        boolean corrupted = false;
+        for (int i = 0; i + 8 < corrupt.length; i++) {
+            if (corrupt[i] == 'I' && corrupt[i + 1] == 'D' && corrupt[i + 2] == 'A' && corrupt[i + 3] == 'T') {
+                corrupt[i + 5] ^= 0xFF;
+                corrupted = true;
+                break;
+            }
+        }
+        assertTrue(corrupted, "PNG fixture has no IDAT chunk");
+        String encoded = java.util.Base64.getEncoder().encodeToString(corrupt);
+        Model m = Model.parse("{\"elements\":[" + cube("a", "a", 0) + "],\"outliner\":[\"a\"],"
+                + "\"textures\":[{\"name\":\"t\",\"source\":\"data:image/png;base64," + encoded + "\"}]}");
+        assertTrue(m.problems.stream().anyMatch(p -> p.contains("could not be decoded as a PNG")), m.problems.toString());
+        assertNull(m.textures.get(0).png());
     }
 
     @Test

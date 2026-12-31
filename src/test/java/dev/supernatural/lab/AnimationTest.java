@@ -80,7 +80,16 @@ class AnimationTest {
         controller.reset();
         assertEquals(0, controller.time(), 0.001);
         assertFalse(controller.paused());
+        assertTrue(controller.playing(), "reset keeps the animation active");
+        assertEquals("walk", controller.animation());
         assertEquals(2, controller.speed(), 0.001, "reset keeps the configured speed");
+        assertEquals(0, controller.sample(this::lookup, "part").position().y, 0.001,
+                "reset samples the first frame");
+        controller.pause();
+        controller.reset();
+        assertFalse(controller.paused(), "reset clears a paused state");
+        controller.start("walk");
+        assertEquals(0, controller.time(), 0.001, "starting an animation always begins at frame 0");
         controller.stop();
         assertFalse(controller.playing());
         assertNull(controller.sample(this::lookup, "part"));

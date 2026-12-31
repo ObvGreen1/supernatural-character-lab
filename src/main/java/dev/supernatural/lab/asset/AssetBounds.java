@@ -40,6 +40,18 @@ public record AssetBounds(float minX, float minY, float minZ, float maxX, float 
                 maxX + delta.x, maxY + delta.y, maxZ + delta.z);
     }
 
+    /**
+     * Translation that moves the bounds so their footprint is centred on the entity origin and
+     * their base sits at Y=0. Renderer placement and entity dimensions use the same shift.
+     */
+    public Vector3f centeringShift() {
+        return new Vector3f(-(minX + maxX) / 2f, -minY, -(minZ + maxZ) / 2f);
+    }
+
+    public AssetBounds centered() {
+        return translated(centeringShift());
+    }
+
     public static AssetBounds dimensions(float width, float height, float depth) {
         return new AssetBounds(-width / 2, 0, -depth / 2, width / 2, height, depth / 2);
     }

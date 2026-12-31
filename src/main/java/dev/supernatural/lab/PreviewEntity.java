@@ -56,16 +56,19 @@ public class PreviewEntity extends Entity {
         super.tick();
         if (!level().isClientSide()) return;
         int epoch = getEntityData().get(ANIMATION_EPOCH);
+        boolean restarted = false;
         if (epoch != seenAnimationEpoch) {
             seenAnimationEpoch = epoch;
             String name = get(ANIMATION);
             if (name.isEmpty()) animation.stop();
             else animation.start(name);
+            restarted = true;
         }
         animation.setSpeed(getEntityData().get(ANIMATION_SPEED));
         if (getEntityData().get(ANIMATION_PAUSED)) animation.pause();
         else animation.resume();
-        animation.advance(1f / 20f);
+        // The command/reload tick that starts or resets an animation renders frame 0 first.
+        if (!restarted) animation.advance(1f / 20f);
     }
 
     @Override

@@ -94,6 +94,6 @@ fabricApi {
 	configureTests {
 		createSourceSet = true
 		modId = "supernatural_character_lab_test"
-		enableGameTests = false
+		enableGameTests = true
 	}
 }

@@ -4,9 +4,11 @@ import com.google.gson.JsonParser;
 import dev.supernatural.lab.asset.Asset;
 import dev.supernatural.lab.asset.AssetAttachment;
 import dev.supernatural.lab.asset.AssetBounds;
+import dev.supernatural.lab.asset.AssetPlacement;
 import dev.supernatural.lab.asset.Assets;
 import dev.supernatural.lab.model.Model;
 import dev.supernatural.lab.model.material.Material;
+import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -21,7 +23,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MetadataAndBoundsTest {
-    private static final String PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII=";
+    private static final String PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4XmP4DwQACfsD/YcUtbcAAAAASUVORK5CYII=";
     @TempDir Path dir;
 
     private static String cube(String uuid, int texture) {
@@ -168,6 +170,84 @@ class MetadataAndBoundsTest {
         assertEquals(3, withMotion.x, 0.001);
         var missing = attachment.transform(Model.placeholder(), n -> null).transformPosition(new Vector3f());
         assertEquals(1, missing.x, 0.001);
+    }
+
+    @Test
+    void boundsCenteringHandlesModelsAboveBelowAndAroundOrigin() throws IOException {
+        // Model entirely below its origin, entirely above it, and straddling it.
+        Model below = Model.parse(cubeModel(-16, -16, 0, 16, 0, 16));
+        Model above = Model.parse(cubeModel(0, 16, 0, 16, 32, 16));
+        Model around = Model.parse(cubeModel(-8, -8, 0, 8, 24, 16));
+        AssetBounds bb = AssetBounds.of(below, new Vector3f(1), 16, new Vector3f(), new Vector3f());
+        AssetBounds ba = AssetBounds.of(above, new Vector3f(1), 16, new Vector3f(), new Vector3f());
+        AssetBounds br = AssetBounds.of(around, new Vector3f(1), 16, new Vector3f(), new Vector3f());
+        assertEquals(-1, bb.minY(), 0.001);
+        assertEquals(0, bb.maxY(), 0.001);
+        assertEquals(1, ba.minY(), 0.001);
+        assertEquals(2, ba.maxY(), 0.001);
+        assertEquals(-0.5, br.minY(), 0.001);
+        assertEquals(1.5, br.maxY(), 0.001);
+        for (AssetBounds raw : new AssetBounds[]{bb, ba, br}) {
+            AssetBounds centered = raw.centered();
+            assertEquals(0, centered.minY(), 0.001, "base at entity origin");
+            assertEquals(raw.height(), centered.height(), 0.001, "full height preserved");
+            assertEquals(raw.width(), centered.width(), 0.001, "full width preserved");
+            assertEquals(raw.depth(), centered.depth(), 0.001, "full depth preserved");
+            assertEquals(-centered.width() / 2, centered.minX(), 0.001);
+            assertEquals(centered.width() / 2, centered.maxX(), 0.001);
+            assertEquals(-centered.depth() / 2, centered.minZ(), 0.001);
+            assertEquals(centered.depth() / 2, centered.maxZ(), 0.001);
+        }
+    }
+
+    private static String cubeModel(float x1, float y1, float z1, float x2, float y2, float z2) {
+        return "{\"elements\":[{\"uuid\":\"a\",\"from\":[" + x1 + "," + y1 + "," + z1 + "],\"to\":["
+                + x2 + "," + y2 + "," + z2 + "],\"faces\":{\"north\":{\"uv\":[0,0,16,16],\"texture\":0}}}],"
+                + "\"outliner\":[\"a\"],\"textures\":[{\"name\":\"paint\",\"source\":\"data:image/png;base64,"
+                + PNG_BASE64 + "\"}]}";
+    }
+
+    @Test
+    void boundsCenteringAndWorldAttachmentTransformsAgree() throws IOException {
+        // Bounds with negative/non-zero extents shift to [0,height] and centre on X/Z.
+        AssetBounds bounds = new AssetBounds(-3, -2, -1, 1, 2, 5);
+        assertEquals(1, bounds.centeringShift().x, 0.001);
+        assertEquals(2, bounds.centeringShift().y, 0.001);
+        assertEquals(-2, bounds.centeringShift().z, 0.001);
+        AssetBounds centered = bounds.centered();
+        assertEquals(0, centered.minY(), 0.001);
+        assertEquals(4, centered.maxY(), 0.001);
+        assertEquals(-centered.width() / 2, centered.minX(), 0.001);
+        assertEquals(centered.width() / 2, centered.maxX(), 0.001);
+        assertEquals(-centered.depth() / 2, centered.minZ(), 0.001);
+        assertEquals(centered.depth() / 2, centered.maxZ(), 0.001);
+        assertEquals(bounds.height(), centered.height(), 0.001);
+
+        // Small test object: root rotates 90 degrees about Y, child "arm" holds the attachment.
+        Model model = Model.parse("{\"elements\":[],\"outliner\":[{\"name\":\"root\",\"origin\":[0,0,0],"
+                + "\"rotation\":[0,90,0],\"children\":[{\"name\":\"arm\",\"origin\":[8,0,0],\"children\":[]}]}],"
+                + "\"textures\":[]}");
+        AssetAttachment grip = new AssetAttachment("arm", new Vector3f(), new Vector3f(), new Vector3f(1));
+        Path folder = Files.createDirectories(dir.resolve("assets/props/PROP-905"));
+        Files.writeString(folder.resolve("asset.json"),
+                "{\"scale\":0.5,\"units_per_block\":16,\"rotation\":[0,0,0],\"offset\":[1,2,3]}");
+        Asset asset = Assets.scan(dir).get("PROP-905");
+        AssetPlacement placement = AssetPlacement.of(asset, bounds, new Vector3f(10, 20, 30), 0);
+        Matrix4f world = grip.worldTransform(model, node -> null, placement);
+        Vector3f point = world.transformPosition(new Vector3f(16, 0, 0));
+        assertEquals(8, point.x, 0.001);
+        assertEquals(24, point.y, 0.001);
+        assertEquals(29.5, point.z, 0.001);
+
+        // Component motion is included in the world-space attachment transform.
+        Vector3f moved = grip.worldTransform(model,
+                node -> node.id().equals("root")
+                        ? new Model.Motion(new Vector3f(0, 90, 0), new Vector3f(), new Vector3f(1)) : null,
+                placement).transformPosition(new Vector3f(16, 0, 0));
+        // The extra 90 degree root turn maps the point to the other horizontal axis.
+        assertEquals(8.5, moved.x, 0.001);
+        assertEquals(24, moved.y, 0.001);
+        assertEquals(29, moved.z, 0.001);
     }
 
     @Test

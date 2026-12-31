@@ -99,7 +99,12 @@ public class Lab implements ModInitializer {
                 .then(literal("remove").executes(c -> remove(c, false)).then(literal("all").executes(c -> remove(c, true))))
                 .then(literal("reload").executes(c -> {
                     Assets.reload();
-                    previews(c.getSource().getLevel()).forEach(PreviewEntity::refreshDimensions);
+                    for (PreviewEntity preview : previews(c.getSource().getLevel())) {
+                        // Warm the new generation before refreshing dimensions so previews never
+                        // keep fallback bounds after a reload.
+                        Assets.model(preview.get(PreviewEntity.ASSET), preview.get(PreviewEntity.VARIANT));
+                        preview.refreshDimensions();
+                    }
                     return say(c, "Reloaded " + Assets.all().size() + " assets.");
                 }));
     }
@@ -155,8 +160,11 @@ public class Lab implements ModInitializer {
         PreviewEntity e = new PreviewEntity(PREVIEW, level);
         e.getEntityData().set(PreviewEntity.ASSET, id);
         e.getEntityData().set(PreviewEntity.VARIANT, variant);
-        AssetBounds bounds = Assets.model(id, variant).bounds();
-        e.snapTo(pos.x, pos.y - bounds.minY(), pos.z, yaw, 0);
+        // Warm the model cache so dimensions are available immediately; the renderer and entity
+        // dimensions both use the bounds centred on the entity origin with the base at entity Y.
+        Assets.model(id, variant);
+        e.snapTo(pos.x, pos.y, pos.z, yaw, 0);
+        e.refreshDimensions();
         level.addFreshEntity(e);
     }
 

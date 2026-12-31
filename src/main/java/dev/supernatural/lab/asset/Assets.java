@@ -53,10 +53,12 @@ public final class Assets {
 
     public static void reload() {
         Map<String, Asset> scanned = scan(root);
-        generation++;
-        CACHE.clear();
-        LOADING.clear();
-        assets = scanned;
+        synchronized (CACHE) {
+            generation++;
+            CACHE.clear();
+            LOADING.clear();
+            assets = scanned;
+        }
         prefetchAll();
     }
 
@@ -118,12 +120,16 @@ public final class Assets {
         String key = key(id, variant);
         Loaded hit = CACHE.get(key);
         if (hit != null) return hit;
+        int expectedGeneration = generation;
         Asset asset = assets.get(id);
         Loaded missing = asset == null
                 ? new Loaded(Model.placeholder(), AssetBounds.FALLBACK, List.of("unknown asset " + id), true)
                 : load(asset, variant);
-        Loaded existing = CACHE.putIfAbsent(key, missing);
-        return existing == null ? missing : existing;
+        synchronized (CACHE) {
+            if (expectedGeneration != generation) return missing;
+            Loaded existing = CACHE.putIfAbsent(key, missing);
+            return existing == null ? missing : existing;
+        }
     }
 
     /** Non-blocking cache lookup for the renderer and entity bounds. */
@@ -155,16 +161,22 @@ public final class Assets {
             LOADER.execute(() -> {
                 try {
                     Loaded loaded = load(asset, variant);
-                    if (expectedGeneration == generation && assets.get(asset.id()) == asset) {
-                        CACHE.putIfAbsent(key, loaded);
+                    synchronized (CACHE) {
+                        if (expectedGeneration == generation && assets.get(asset.id()) == asset) {
+                            CACHE.putIfAbsent(key, loaded);
+                        }
                     }
                 } catch (RuntimeException e) {
-                    if (expectedGeneration == generation) {
-                        CACHE.putIfAbsent(key, new Loaded(Model.placeholder(), AssetBounds.FALLBACK,
-                                List.of("asset load failed: " + e.getMessage()), true));
+                    synchronized (CACHE) {
+                        if (expectedGeneration == generation && assets.get(asset.id()) == asset) {
+                            CACHE.putIfAbsent(key, new Loaded(Model.placeholder(), AssetBounds.FALLBACK,
+                                    List.of("asset load failed: " + e.getMessage()), true));
+                        }
                     }
                 } finally {
-                    if (expectedGeneration == generation) LOADING.remove(key);
+                    synchronized (CACHE) {
+                        if (expectedGeneration == generation) LOADING.remove(key);
+                    }
                 }
             });
         } catch (RuntimeException rejected) {
