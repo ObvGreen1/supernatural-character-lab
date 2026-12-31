@@ -1,11 +1,14 @@
 package dev.supernatural.lab;
 
+import com.mojang.brigadier.arguments.FloatArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
+import dev.supernatural.lab.animation.PoseLibrary;
 import dev.supernatural.lab.asset.Asset;
+import dev.supernatural.lab.asset.AssetBounds;
 import dev.supernatural.lab.asset.Assets;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -35,7 +38,7 @@ public class Lab implements ModInitializer {
     public static final String MOD_ID = "supernatural_character_lab";
     public static final Logger LOG = LoggerFactory.getLogger(MOD_ID);
     private static final int MAX_SPAWN = 20, MAX_SHOWCASE = 100;
-    public static final List<String> POSES = List.of("idle", "tpose", "walk", "sit");
+    public static final List<String> POSES = PoseLibrary.POSES;
     public static EntityType<PreviewEntity> PREVIEW;
 
     @Override
@@ -52,9 +55,13 @@ public class Lab implements ModInitializer {
             dispatcher.register(shared("spasset", false)
                     .then(literal("showcase").executes(c -> showcase(c, false)))
                     .then(literal("animation")
-                            .then(literal("stop").then(id(false).executes(c -> setAll(c, PreviewEntity.ANIMATION, ""))))
-                            .then(literal("reset").then(id(false).executes(c -> setAll(c, PreviewEntity.ANIMATION, ""))))
-                            .then(id(false).then(word("animation", c -> known(c).map(a -> a.animations()).orElse(Set.of()))
+                            .then(literal("stop").then(id(false).executes(this::stopAnimation)))
+                            .then(literal("reset").then(id(false).executes(this::resetAnimation)))
+                            .then(literal("pause").then(id(false).executes(c -> pauseAnimation(c, true))))
+                            .then(literal("resume").then(id(false).executes(c -> pauseAnimation(c, false))))
+                            .then(literal("speed").then(id(false).then(Commands.argument("speed",
+                                    FloatArgumentType.floatArg(0.01f, 16f)).executes(this::speedAnimation))))
+                            .then(id(false).then(word("animation", c -> known(c).map(a -> a.animationNames()).orElse(Set.of()))
                                     .executes(this::animation))))
                     .then(literal("component")
                             .then(literal("list").then(id(false).executes(this::components)))
@@ -137,7 +144,8 @@ public class Lab implements ModInitializer {
         int n = 0;
         for (Asset a : Assets.all().values()) {
             if (!a.id().startsWith(prefix)) continue;
-            say(c, a.id() + " " + (a.name().equals(a.id()) ? "" : a.name() + " ") + String.join(", ", a.variants()));
+            say(c, a.id() + " [" + a.category() + "] "
+                    + (a.name().equals(a.id()) ? "" : a.name() + " ") + String.join(", ", a.variants()));
             n++;
         }
         return n == 0 ? say(c, "No assets in this category.") : n;
@@ -147,7 +155,8 @@ public class Lab implements ModInitializer {
         PreviewEntity e = new PreviewEntity(PREVIEW, level);
         e.getEntityData().set(PreviewEntity.ASSET, id);
         e.getEntityData().set(PreviewEntity.VARIANT, variant);
-        e.snapTo(pos.x, pos.y, pos.z, yaw, 0);
+        AssetBounds bounds = Assets.model(id, variant).bounds();
+        e.snapTo(pos.x, pos.y - bounds.minY(), pos.z, yaw, 0);
         level.addFreshEntity(e);
     }
 
@@ -159,8 +168,7 @@ public class Lab implements ModInitializer {
     }
 
     private static float width(Asset a, String variant) {
-        var m = Assets.model(a.id(), variant).model();
-        return Math.max(m.max.x - m.min.x, m.max.z - m.min.z) * a.scale() / 16;
+        return Assets.model(a.id(), variant).bounds().horizontalSize();
     }
 
     private int spawn(CommandContext<CommandSourceStack> c, String variant, int count) {
@@ -208,18 +216,59 @@ public class Lab implements ModInitializer {
         for (String variant : a.variants()) {
             var loaded = Assets.model(a.id(), variant);
             var m = loaded.model();
-            float unit = a.scale() / 16;
+            AssetBounds b = loaded.bounds();
+            String materials = a.materials().isEmpty() ? "default" : a.materials().entrySet().stream()
+                    .map(e -> {
+                        var mat = e.getValue();
+                        StringBuilder text = new StringBuilder(e.getKey()).append('=').append(mat.type());
+                        if (mat.color() != 0xFFFFFFFF) text.append(String.format(Locale.ROOT, " color=#%08X", mat.color()));
+                        if (!mat.doubleSided()) text.append(" (culled)");
+                        if (mat.lit() && !mat.type().equals("emissive")) text.append(" (lit)");
+                        if (mat.roughness() != 1f) text.append(" roughness=").append(mat.roughness());
+                        if (mat.metallic() != 0f) text.append(" metallic=").append(mat.metallic());
+                        return text.toString();
+                    })
+                    .reduce((left, right) -> left + ", " + right).orElse("default");
+            String states = a.states().isEmpty() ? "none" : a.states().entrySet().stream()
+                    .map(e -> e.getKey() + "=" + e.getValue().keySet())
+                    .reduce((left, right) -> left + ", " + right).orElse("none");
+            String attachments = a.attachments().isEmpty() ? "none" : a.attachments().entrySet().stream()
+                    .map(e -> e.getKey() + "->" + e.getValue().component()
+                            + " pos=" + fmt(e.getValue().position()) + " rot=" + fmt(e.getValue().rotation())
+                            + " scale=" + fmt(e.getValue().scale()))
+                    .reduce((left, right) -> left + ", " + right).orElse("none");
+            String validation = loaded.problems().isEmpty() ? "ok (no problems found)"
+                    : loaded.problems().size() + " problem(s): " + String.join("; ", loaded.problems());
             say(c, String.format(Locale.ROOT,
-                    "%s %s / %s%n  folder: %s%n  format: %s, scale: %s%n  size (blocks, W x H x D): %.2f x %.2f x %.2f%n"
-                            + "  faces: %d, cubes: %d, meshes: %d, textures: %d%n  components: %d%n  animations: %s%n"
-                            + "  attachments: %s%n  validation: %s",
-                    a.id(), a.name(), variant, a.folder(), loaded.placeholder() ? "placeholder mannequin" : "bbmodel", a.scale(),
-                    (m.max.x - m.min.x) * unit, (m.max.y - m.min.y) * unit, (m.max.z - m.min.z) * unit,
-                    m.faces.size(), m.cubes, m.meshes, m.textures.size(), m.nodes.size(),
-                    a.animations(), a.attachments(),
-                    loaded.problems().isEmpty() ? "no problems found" : String.join("; ", loaded.problems())));
+                    "%s %s / %s%n  category: %s, description: %s%n  folder: %s%n  model: %s (%s)%n"
+                            + "  scale: %s, units_per_block: %s, rotation: %s, offset: %s%n"
+                            + "  dimensions (blocks, W x H x D): %.2f x %.2f x %.2f%n"
+                            + "  faces: %d, cubes: %d, meshes: %d, textures: %d%n"
+                            + "  materials: %s%n  components: %d, component metadata: %s, states: %s%n"
+                            + "  animations: %s%n  attachments: %s%n  validation: %s",
+                    a.id(), a.name(), variant, a.category(), a.description(), a.folder(),
+                    variant + ".bbmodel", loaded.placeholder() ? "placeholder mannequin" : "bbmodel",
+                    fmt(a.scaleVector()), a.unitsPerBlock(), fmt(a.rotation()), fmt(a.offset()),
+                    b.width(), b.height(), b.depth(),
+                    m.faces.size(), m.cubes, m.meshes, m.textures.size(),
+                    materials, m.nodes.size(), componentInfo(a), states,
+                    a.animationNames(), attachments, validation));
         }
         return 1;
+    }
+
+    private static String fmt(org.joml.Vector3f v) {
+        return String.format(Locale.ROOT, "[%.2f, %.2f, %.2f]", v.x, v.y, v.z);
+    }
+
+    private static String componentInfo(Asset a) {
+        if (a.components().isEmpty()) return "none";
+        return a.components().entrySet().stream().map(e -> {
+            StringBuilder text = new StringBuilder(e.getKey());
+            if (!e.getValue().visible()) text.append(" hidden");
+            if (!e.getValue().material().isEmpty()) text.append(" material=").append(e.getValue().material());
+            return text.toString();
+        }).reduce((left, right) -> left + ", " + right).orElse("none");
     }
 
     private int showcase(CommandContext<CommandSourceStack> c, boolean characters) {
@@ -258,7 +307,7 @@ public class Lab implements ModInitializer {
 
     private int pose(CommandContext<CommandSourceStack> c) {
         String pose = StringArgumentType.getString(c, "pose");
-        if (!POSES.contains(pose)) return fail(c, "Unknown pose. Available: " + String.join(", ", POSES));
+        if (!PoseLibrary.exists(pose)) return fail(c, "Unknown pose. Available: " + String.join(", ", POSES));
         return setAll(c, PreviewEntity.POSE_NAME, pose);
     }
 
@@ -266,18 +315,73 @@ public class Lab implements ModInitializer {
         Asset a = checked(c);
         if (a == null) return 0;
         String name = StringArgumentType.getString(c, "animation");
-        if (!a.animations().contains(name)) return fail(c, "Unknown animation. Available: " + a.animations());
-        return setAll(c, PreviewEntity.ANIMATION, name);
+        if (!a.animationNames().contains(name)) return fail(c, "Unknown animation. Available: " + a.animationNames());
+        List<PreviewEntity> targets = previews(c, a);
+        for (PreviewEntity p : targets) {
+            p.getEntityData().set(PreviewEntity.ANIMATION, name);
+            p.getEntityData().set(PreviewEntity.ANIMATION_PAUSED, false);
+            p.getEntityData().set(PreviewEntity.ANIMATION_EPOCH, p.getEntityData().get(PreviewEntity.ANIMATION_EPOCH) + 1);
+        }
+        return targets.isEmpty() ? fail(c, "No " + a.id() + " previews are spawned.")
+                : say(c, "Started animation " + name + " on " + targets.size() + " preview(s) of " + a.id() + ".");
+    }
+
+    private int stopAnimation(CommandContext<CommandSourceStack> c) {
+        Asset a = checked(c);
+        if (a == null) return 0;
+        List<PreviewEntity> targets = previews(c, a);
+        for (PreviewEntity p : targets) {
+            p.getEntityData().set(PreviewEntity.ANIMATION, "");
+            p.getEntityData().set(PreviewEntity.ANIMATION_PAUSED, false);
+            p.getEntityData().set(PreviewEntity.ANIMATION_EPOCH, p.getEntityData().get(PreviewEntity.ANIMATION_EPOCH) + 1);
+        }
+        return targets.isEmpty() ? fail(c, "No " + a.id() + " previews are spawned.")
+                : say(c, "Stopped animation on " + targets.size() + " preview(s) of " + a.id() + ".");
+    }
+
+    private int resetAnimation(CommandContext<CommandSourceStack> c) {
+        Asset a = checked(c);
+        if (a == null) return 0;
+        List<PreviewEntity> targets = previews(c, a);
+        for (PreviewEntity p : targets) {
+            p.getEntityData().set(PreviewEntity.ANIMATION_PAUSED, false);
+            p.getEntityData().set(PreviewEntity.ANIMATION_EPOCH, p.getEntityData().get(PreviewEntity.ANIMATION_EPOCH) + 1);
+        }
+        return targets.isEmpty() ? fail(c, "No " + a.id() + " previews are spawned.")
+                : say(c, "Reset animation on " + targets.size() + " preview(s) of " + a.id() + ".");
+    }
+
+    private int pauseAnimation(CommandContext<CommandSourceStack> c, boolean paused) {
+        Asset a = checked(c);
+        if (a == null) return 0;
+        List<PreviewEntity> targets = previews(c, a);
+        targets.forEach(p -> p.getEntityData().set(PreviewEntity.ANIMATION_PAUSED, paused));
+        return targets.isEmpty() ? fail(c, "No " + a.id() + " previews are spawned.")
+                : say(c, (paused ? "Paused" : "Resumed") + " animation on " + targets.size() + " preview(s) of " + a.id() + ".");
+    }
+
+    private int speedAnimation(CommandContext<CommandSourceStack> c) {
+        Asset a = checked(c);
+        if (a == null) return 0;
+        float speed = FloatArgumentType.getFloat(c, "speed");
+        List<PreviewEntity> targets = previews(c, a);
+        targets.forEach(p -> p.getEntityData().set(PreviewEntity.ANIMATION_SPEED, speed));
+        return targets.isEmpty() ? fail(c, "No " + a.id() + " previews are spawned.")
+                : say(c, "Set animation speed to " + speed + " on " + targets.size() + " preview(s) of " + a.id() + ".");
     }
 
     private int components(CommandContext<CommandSourceStack> c) {
         Asset a = checked(c);
         if (a == null) return 0;
-        for (var node : Assets.model(a.id(), a.defaultVariant()).model().nodes.values()) {
+        var nodes = Assets.model(a.id(), a.defaultVariant()).model().nodes.values();
+        for (var node : nodes) {
             say(c, node.id() + (node.parent() == null ? "" : " (in " + node.parent().id() + ")")
+                    + (node.role().isEmpty() ? "" : " role=" + node.role())
+                    + " visible=" + (node.visible() && a.componentVisible(node.id()))
+                    + (a.componentMaterial(node.id()).isEmpty() ? "" : " material=" + a.componentMaterial(node.id()))
                     + " states: " + a.states(node.id()));
         }
-        return 1;
+        return nodes.isEmpty() ? say(c, "No components.") : 1;
     }
 
     private int component(CommandContext<CommandSourceStack> c) {

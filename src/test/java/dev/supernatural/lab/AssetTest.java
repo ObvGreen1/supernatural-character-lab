@@ -16,7 +16,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class AssetTest {
     @TempDir Path dir;
 
-    private static final String TEXTURE = "\"textures\":[{\"name\":\"t\",\"source\":\"data:image/png;base64,AAAA\"}]";
+    private static final String PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII=";
+    private static final String TEXTURE = "\"textures\":[{\"name\":\"t\",\"source\":\"data:image/png;base64," + PNG + "\"}]";
 
     private static String cube(String uuid, int texture) {
         return "{\"uuid\":\"" + uuid + "\",\"from\":[0,0,0],\"to\":[16,16,16],\"faces\":{\"north\":{\"uv\":[0,0,16,16],\"texture\":" + texture + "}}}";
