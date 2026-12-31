@@ -1,0 +1,100 @@
+{
+  "paint": {
+    "type": "opaque",
+    "doubleSided": true,
+    "roughness": 0.18,
+    "metallic": 0.35
+  },
+  "chrome": {
+    "type": "opaque",
+    "doubleSided": true,
+    "roughness": 0.08,
+    "metallic": 1.0
+  },
+  "polished_metal": {
+    "type": "opaque",
+    "doubleSided": true,
+    "roughness": 0.3,
+    "metallic": 0.9
+  },
+  "rubber": {
+    "type": "opaque",
+    "doubleSided": true,
+    "roughness": 0.7,
+    "metallic": 0.0
+  },
+  "wheel": {
+    "type": "opaque",
+    "doubleSided": true,
+    "roughness": 0.7,
+    "metallic": 0.0
+  },
+  "glass": {
+    "type": "translucent",
+    "doubleSided": false,
+    "roughness": 0.05,
+    "metallic": 0.0
+  },
+  "upholstery": {
+    "type": "opaque",
+    "doubleSided": true,
+    "roughness": 0.7,
+    "metallic": 0.0
+  },
+  "dashboard": {
+    "type": "opaque",
+    "doubleSided": true,
+    "roughness": 0.7,
+    "metallic": 0.0
+  },
+  "headlight": {
+    "type": "emissive",
+    "doubleSided": true
+  },
+  "taillight": {
+    "type": "emissive",
+    "doubleSided": true
+  },
+  "reverse_lens": {
+    "type": "opaque",
+    "doubleSided": true,
+    "roughness": 0.7,
+    "metallic": 0.0
+  },
+  "amber": {
+    "type": "opaque",
+    "doubleSided": true,
+    "roughness": 0.7,
+    "metallic": 0.0
+  },
+  "trim_black": {
+    "type": "opaque",
+    "doubleSided": true,
+    "roughness": 0.7,
+    "metallic": 0.0
+  },
+  "carpet": {
+    "type": "opaque",
+    "doubleSided": true,
+    "roughness": 0.7,
+    "metallic": 0.0
+  },
+  "headliner": {
+    "type": "opaque",
+    "doubleSided": true,
+    "roughness": 0.7,
+    "metallic": 0.0
+  },
+  "gauge": {
+    "type": "opaque",
+    "doubleSided": true,
+    "roughness": 0.7,
+    "metallic": 0.0
+  },
+  "plate": {
+    "type": "opaque",
+    "doubleSided": true,
+    "roughness": 0.7,
+    "metallic": 0.0
+  }
+}

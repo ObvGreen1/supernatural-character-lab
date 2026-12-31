@@ -1,0 +1,85 @@
+newmtl paint
+Kd 1 1 1
+map_Kd ../textures/paint.png
+d 1
+
+newmtl chrome
+Kd 1 1 1
+map_Kd ../textures/chrome.png
+d 1
+
+newmtl polished_metal
+Kd 1 1 1
+map_Kd ../textures/polished_metal.png
+d 1
+
+newmtl rubber
+Kd 1 1 1
+map_Kd ../textures/rubber.png
+d 1
+
+newmtl wheel
+Kd 1 1 1
+map_Kd ../textures/wheel.png
+d 1
+
+newmtl glass
+Kd 1 1 1
+map_Kd ../textures/glass.png
+d 0.3
+
+newmtl upholstery
+Kd 1 1 1
+map_Kd ../textures/upholstery.png
+d 1
+
+newmtl dashboard
+Kd 1 1 1
+map_Kd ../textures/dashboard.png
+d 1
+
+newmtl headlight
+Kd 1 1 1
+map_Kd ../textures/headlight.png
+d 1
+
+newmtl taillight
+Kd 1 1 1
+map_Kd ../textures/taillight.png
+d 1
+
+newmtl reverse_lens
+Kd 1 1 1
+map_Kd ../textures/reverse_lens.png
+d 1
+
+newmtl amber
+Kd 1 1 1
+map_Kd ../textures/amber.png
+d 1
+
+newmtl trim_black
+Kd 1 1 1
+map_Kd ../textures/trim_black.png
+d 1
+
+newmtl carpet
+Kd 1 1 1
+map_Kd ../textures/carpet.png
+d 1
+
+newmtl headliner
+Kd 1 1 1
+map_Kd ../textures/headliner.png
+d 1
+
+newmtl gauge
+Kd 1 1 1
+map_Kd ../textures/gauge.png
+d 1
+
+newmtl plate
+Kd 1 1 1
+map_Kd ../textures/plate.png
+d 1
+
