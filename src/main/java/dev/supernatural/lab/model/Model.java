@@ -268,7 +268,7 @@ public final class Model {
             problems.add("cube " + name + " has no faces object");
             return;
         }
-        int elementColor = colorOf(c, -1);
+        // Blockbench's element-level "color" is an outliner marker index (0 = none), not a tint.
         for (var entry : c.getAsJsonObject("faces").entrySet()) {
             String side = entry.getKey().toLowerCase(Locale.ROOT);
             if (!List.of("north", "south", "east", "west", "up", "down").contains(side)) {
@@ -282,7 +282,7 @@ public final class Model {
             JsonObject f = entry.getValue().getAsJsonObject();
             int texture = texture(f, name + " face " + side);
             if (texture == -2) continue; // reported invalid index
-            int faceColor = colorOf(f, elementColor);
+            int faceColor = colorOf(f, -1);
             float[] rect = uvRect(f, name + " face " + side);
             if (rect == null) continue;
             float w = (texture < 0 ? 1 : uvSizes.get(texture)[0]), h = (texture < 0 ? 1 : uvSizes.get(texture)[1]);
@@ -324,7 +324,7 @@ public final class Model {
             if (parsed == null) problems.add("mesh " + name + " vertex " + v.getKey() + " is not finite 3D coordinates");
             else vertices.put(v.getKey(), m.transformPosition(parsed));
         }
-        int elementColor = colorOf(e, -1);
+        // Element-level "color" is an outliner marker, not a tint; only per-face colors apply.
         for (var entry : e.getAsJsonObject("faces").entrySet()) {
             if (!entry.getValue().isJsonObject()) {
                 problems.add("mesh " + name + " face " + entry.getKey() + " must be an object");
@@ -387,7 +387,7 @@ public final class Model {
             if (!uvOk && texture >= 0) {
                 // keep the face with zero UVs as a visible fallback, but the problem is reported above
             }
-            add(corners, uv, texture, colorOf(f, elementColor), node, faceName);
+            add(corners, uv, texture, colorOf(f, -1), node, faceName);
         }
     }
 
@@ -453,6 +453,9 @@ public final class Model {
         if (!e.isJsonPrimitive()) return fallback;
         try {
             int value = e.getAsInt();
+            // 0 is Blockbench's unset/default value (including cube marker colour); it must not
+            // become opaque black. Any non-zero face colour is treated as an ARGB tint.
+            if (value == 0) return fallback;
             if ((value & 0xFF000000) == 0) value |= 0xFF000000;
             return value;
         } catch (RuntimeException bad) {

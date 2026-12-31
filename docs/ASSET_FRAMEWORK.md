@@ -88,8 +88,9 @@ the same scalar metadata, bounds calculation, material system, component hierarc
 The parser supports:
 
 - Cube elements (`"type": "cube"` or omitted type) with `from`, `to`, `inflate`, `origin`,
-  `rotation`, per-face `uv`, UV `rotation` (90-degree steps), `texture` index and optional face/
-  element `color` tint.
+  `rotation`, per-face `uv`, UV `rotation` (90-degree steps), `texture` index and optional
+  per-face `color` tint (`0`/unset means no tint; element-level `color` is Blockbench's outliner
+  marker index and is ignored for rendering).
 - Mesh elements (`"type": "mesh"`) with named vertices, triangle and quad faces, per-vertex UVs
   and element origin/rotation. Quads may arrive out of order; they are re-ordered the same way
   Blockbench does. Faces with more than four vertices are rejected with a validation problem.

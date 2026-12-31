@@ -13,10 +13,17 @@ Full technical reference: [docs/ASSET_FRAMEWORK.md](docs/ASSET_FRAMEWORK.md).
   Install the JAR with Fabric Loader and Fabric API.
 - `gradlew.bat test` runs the unit tests (JUnit 5 only, no extra dependencies).
 - `gradlew.bat runClient` starts the development client. Cheats must be on to use commands.
+  Its config root is `run\config\supernatural_character_lab\`; place the legacy
+  `models\CHR-001` ... `models\CHR-025` folders and/or new-style `assets\<category>\<ID>`
+  folders there before launching. Missing model files intentionally fall back to the grey
+  placeholder mannequin and report `model file not found` from `/spchar info` or
+  `/spasset info`.
 - `gradlew.bat runClientGameTest` (configured in `build.gradle` with `enableGameTests = true`)
   generates original demo assets, verifies demo dimensions/components/attachments, spawns
   vehicles/props/buildings and characters, asserts command results and writes screenshots to
-  `build\run\clientGameTest\screenshots`.
+  `build\run\clientGameTest\screenshots`. With `LAB_MODELS` set it also copies CHR-001..CHR-025
+  into the disposable GameTest config, reloads them and captures one screenshot per model
+  variant.
 - Set `LAB_MODELS` to a models folder before `gradlew.bat test --no-daemon --rerun-tasks` to run
   the full compatibility audit of CHR-001..CHR-025: parsing, PNG decoding, UVs, hierarchy, roles,
   proportions, poses and multiple variants.

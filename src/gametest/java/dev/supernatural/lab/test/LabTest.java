@@ -114,7 +114,7 @@ public class LabTest implements FabricClientGameTest {
             server.runCommand("tp @p ~ ~10 ~ 0 65");
             context.waitTicks(80);
             context.takeScreenshot("showcase_all");
-            server.runCommand("tp @p ~ ~-10 ~ 0 15");
+            server.runCommand("tp @p ~ ~ ~ 0 15");
             server.runCommand(run + "spasset remove all");
 
             server.runCommand(run + "spchar showcase");
@@ -126,7 +126,7 @@ public class LabTest implements FabricClientGameTest {
             server.runCommand("tp @p ~ ~8 ~ 0 45");
             context.waitTicks(80);
             context.takeScreenshot("legacy_showcase");
-            server.runCommand("tp @p ~ ~-8 ~ 0 15");
+            server.runCommand("tp @p ~ ~ ~ 0 15");
             server.runCommand(run + "spchar remove");
             require(previewCount(server) == 0, "spchar remove should clear previews");
 
@@ -150,6 +150,21 @@ public class LabTest implements FabricClientGameTest {
             }
             shot(context, "mannequin_tpose_after_reload");
             server.runCommand(run + "spchar remove");
+
+            // One close-up screenshot per legacy character variant (including multi-variant
+            // CHR-019/023/024/025) so every character asset has a rendered preview.
+            if (legacyModels != null && !legacyModels.isBlank()) {
+                for (Asset a : Assets.all().values()) {
+                    if (!a.id().startsWith("CHR-")) continue;
+                    for (String variant : a.variants()) {
+                        server.runCommand("execute as @p at @p run tp @s 0.5 -60 0.5 0 0");
+                        server.runCommand(run + "spchar spawn " + a.id() + " " + variant);
+                        context.waitTicks(25);
+                        context.takeScreenshot("character_" + a.id() + "_" + variant);
+                        server.runCommand(run + "spchar remove");
+                    }
+                }
+            }
         }
     }
 

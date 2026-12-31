@@ -60,6 +60,29 @@ class ModelParsingTest {
     }
 
     @Test
+    void blockbenchMarkerColorDoesNotTintFaces() throws IOException {
+        // Real .bbmodel cubes carry "color": 0 as Blockbench's outliner marker index. It must
+        // not be treated as an opaque black face tint (legacy CHR files all do this).
+        String marker = "{\"uuid\":\"a\",\"from\":[0,0,0],\"to\":[16,16,16],\"color\":0,"
+                + "\"faces\":{\"north\":{\"uv\":[0,0,16,16],\"texture\":0}}}";
+        Model plain = Model.parse("{\"elements\":[" + marker + "],\"outliner\":[\"a\"],"
+                + "\"textures\":[" + texture("t") + "]}");
+        assertTrue(plain.problems.isEmpty(), plain.problems.toString());
+        assertEquals(-1, plain.faces.get(0).color(), "marker colour 0 must leave the face untinted");
+
+        String markerAndTint = "{\"uuid\":\"b\",\"from\":[0,0,0],\"to\":[16,16,16],\"color\":3,"
+                + "\"faces\":{\"north\":{\"uv\":[0,0,16,16],\"texture\":0,\"color\":1122867},"
+                + "\"south\":{\"uv\":[0,0,16,16],\"texture\":0,\"color\":0}}}";
+        Model tinted = Model.parse("{\"elements\":[" + markerAndTint + "],\"outliner\":[\"b\"],"
+                + "\"textures\":[" + texture("t") + "]}");
+        assertTrue(tinted.problems.isEmpty(), tinted.problems.toString());
+        var north = tinted.faces.stream().filter(f -> f.normal().z < 0).findFirst().orElseThrow();
+        var south = tinted.faces.stream().filter(f -> f.normal().z > 0).findFirst().orElseThrow();
+        assertEquals(0xFF112233, north.color(), "explicit non-zero face colour is applied as a tint");
+        assertEquals(-1, south.color(), "face colour 0 is unset, not black");
+    }
+
+    @Test
     void meshTrianglesQuadsNormalsAndRotationsWork() throws IOException {
         String mesh = "{\"uuid\":\"m\",\"type\":\"mesh\",\"origin\":[0,0,0],\"rotation\":[0,0,90],\"vertices\":{"
                 + "\"a\":[0,0,0],\"b\":[16,0,0],\"c\":[16,0,16],\"d\":[0,0,16],\"e\":[8,0,8]},"
