@@ -1,0 +1,1 @@
+{"name":"Demo room","materials":{"paint":{"type":"opaque","roughness":0.6,"doubleSided":true},"rubber":{"type":"cutout"},"glass":{"type":"translucent","color":"#99CCEE99","doubleSided":false},"lamp":{"type":"emissive","color":"#FFF3B0"},"wall":"opaque","floor":"opaque"}}

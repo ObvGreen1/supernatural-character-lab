@@ -6,6 +6,8 @@ The same preview entity, renderer, material, component and animation framework h
 category; there is no per-vehicle or per-character special-case renderer.
 
 Full technical reference: [docs/ASSET_FRAMEWORK.md](docs/ASSET_FRAMEWORK.md).
+Committed asset library and status: [docs/ASSET_INVENTORY.md](docs/ASSET_INVENTORY.md) (characters
+in `assets/characters/`, new-style assets in `assets/<category>/<ID>/`, generator in `tools/spchar/`).
 
 ## Build and test
 

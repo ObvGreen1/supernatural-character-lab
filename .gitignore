@@ -39,9 +39,14 @@ replay_*.log
 *.hprof
 *.jfr
 
-# models and logs stay local
+# models stay local by default, except the tracked asset library
 *.bbmodel
+!assets/**/*.bbmodel
 *-log.txt
+
+# python caches (tools/spchar generator)
+__pycache__/
+*.pyc
 
 # private task brief
 UPDATE.md
