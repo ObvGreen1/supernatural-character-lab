@@ -89,23 +89,31 @@ Door glass, trim and inner panels are children of their door.
 Doors ±62° about Y; hood +42° about X; trunk -55° about X; wheels spin about X (negative = forward).
 
 ## Materials
-See `materials.json`. One texture per material. Paint, chrome and polished metal use a baked
-reflection gradient mapped by surface direction, because the lab does not render roughness or metallic.
-Because it is baked, highlights do not move as parts or the car rotate.
+See `materials.json`. One texture per material. Paint (neutral R=G=B black with baked gloss streaks),
+chrome, trim chrome and polished metal use baked reflections mapped by surface direction, because the lab
+does not render roughness or metallic. Baked highlights do not move with the camera.
 
 ## Testing
-- Repository `Model.load` and `Asset.validate`, compiled standalone with Java 21, Gson and JOML from
-  source: no parser problems, no validation problems (41 components, 95 meshes, 9496 triangles/quads).
-- `validate.py`: outliner integrity, no degenerate faces, doors swing outward, hood/trunk lift, wheels stay on axle.
-- GLB and OBJ load in trimesh.
-- **Not done:** not run in Minecraft, not opened in Blockbench or Blender, repository Gradle tests not run,
-  no collision check of opening panels through their full travel. Screenshots come from `source/render.py`,
-  an offline approximation of Minecraft lighting.
+Minecraft 26.3: `gradlew test build runClientGameTest` with `LAB_ASSET` (this folder) and `LAB_MODELS` set.
+Build successful, 35 unit tests passed, client GameTest passed, 26 in-game screenshots of VEH-001 at
+up to 1920x1080. VEH-900, PROP-900, BLD-900 and legacy CHR models ran in the same GameTest.
+`validate.py` checks swing directions and wheel axles. Not opened in Blockbench or Blender.
+No collision check of panels through their full travel. GLB/OBJ were regenerated but not re-loaded.
 
 ## Known limitations
-- Front fascia simplified; no lettering or emblems (plain chrome strips stand in).
-- Small dark notches where bumper ends meet the body.
-- Engine bay and trunk are plain dark cavities; no door jambs or window frames inside openings beyond basic faces.
-- No side-marker lamps, antenna, fixed lower interior detail such as seat belts.
-- Windows do not roll down. Lamps are always full-bright.
-- Lab preview has no collision or driving. It does not load GLB/OBJ; it uses the `.bbmodel`.
+- Small dark notch at each outer front corner, between headlight surround and bumper.
+- No lettering or emblems. Front fascia is simplified.
+- Lamps do not light the world. They are only bright themselves; the lab has no dynamic light.
+- Engine bay is a stylised 327: no hood hinges or latch, trunk interior is still a plain cavity.
+- Windows do not roll down. No side-marker lamps or antenna. No collision or driving.
+
+## Engine bay
+Chevrolet 327 cu in Turbo-Fire V8 with four-barrel carburettor (275 hp option), orange block, heads and
+valve covers, black round air cleaner. Layout is approximate, based on photographs of restored 1967 cars.
+Components: `engine_bay` > `engine`, `cooling`, `electrical`, `engine_accessories`, `inner_fenders`.
+The component list above predates these and `lights_on` / `tail_lights_on` (49 components in total).
+
+## Lights
+Off by default. Turn on with:
+`/spasset component set VEH-001 lights_on on` and `/spasset component set VEH-001 tail_lights_on on`
+(use `rest` to switch off). The states slide emissive faces out from inside the lamp housings.

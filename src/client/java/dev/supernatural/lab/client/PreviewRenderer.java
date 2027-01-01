@@ -137,6 +137,9 @@ public class PreviewRenderer extends EntityRenderer<PreviewEntity, PreviewRender
                     Matrix4f m = transform == null ? identity : transform.position();
                     Matrix3f normalMatrix = transform == null ? identityNormal : transform.normal();
                     normalMatrix.transform(face.normal(), n).normalize();
+                    // The entity shader still applies directional shading to full-bright faces; an
+                    // up normal gets the maximum of it, so lamps read equally bright from any side.
+                    if (material.lit()) n.set(0, 1, 0);
                     int color = material.tint(face.color());
                     // The buffer takes quads, so a triangle repeats its last corner.
                     for (int i = 0; i < 4; i++) {

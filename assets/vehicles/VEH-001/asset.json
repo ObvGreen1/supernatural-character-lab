@@ -24,6 +24,74 @@
       "roughness": 0.3,
       "metallic": 0.9
     },
+    "trim_chrome": {
+      "type": "opaque",
+      "doubleSided": true,
+      "roughness": 0.08,
+      "metallic": 1.0
+    },
+    "lamp_lit": {
+      "type": "emissive",
+      "doubleSided": true
+    },
+    "tail_lit": {
+      "type": "emissive",
+      "doubleSided": true
+    },
+    "engine_orange": {
+      "type": "opaque",
+      "doubleSided": true,
+      "roughness": 0.7,
+      "metallic": 0.0
+    },
+    "bay_black": {
+      "type": "opaque",
+      "doubleSided": true,
+      "roughness": 0.7,
+      "metallic": 0.0
+    },
+    "manifold": {
+      "type": "opaque",
+      "doubleSided": true,
+      "roughness": 0.7,
+      "metallic": 0.0
+    },
+    "radiator": {
+      "type": "opaque",
+      "doubleSided": true,
+      "roughness": 0.7,
+      "metallic": 0.0
+    },
+    "fan": {
+      "type": "opaque",
+      "doubleSided": true,
+      "roughness": 0.7,
+      "metallic": 0.0
+    },
+    "battery": {
+      "type": "opaque",
+      "doubleSided": true,
+      "roughness": 0.7,
+      "metallic": 0.0
+    },
+    "washer_bottle": {
+      "type": "opaque",
+      "doubleSided": true,
+      "roughness": 0.7,
+      "metallic": 0.0
+    },
+    "wire_red": {
+      "type": "opaque",
+      "doubleSided": true,
+      "roughness": 0.7,
+      "metallic": 0.0
+    },
+    "wire_black": {
+      "type": "opaque",
+      "doubleSided": true,
+      "roughness": 0.7,
+      "metallic": 0.0
+    },
     "rubber": {
       "type": "opaque",
       "doubleSided": true,
@@ -55,12 +123,16 @@
       "metallic": 0.0
     },
     "headlight": {
-      "type": "emissive",
-      "doubleSided": true
+      "type": "opaque",
+      "doubleSided": true,
+      "roughness": 0.7,
+      "metallic": 0.0
     },
     "taillight": {
-      "type": "emissive",
-      "doubleSided": true
+      "type": "opaque",
+      "doubleSided": true,
+      "roughness": 0.7,
+      "metallic": 0.0
     },
     "reverse_lens": {
       "type": "opaque",
@@ -124,6 +196,28 @@
             -55,
             0,
             0
+          ]
+        }
+      }
+    },
+    "lights_on": {
+      "states": {
+        "on": {
+          "position": [
+            0,
+            0,
+            -0.732
+          ]
+        }
+      }
+    },
+    "tail_lights_on": {
+      "states": {
+        "on": {
+          "position": [
+            0,
+            0,
+            0.61
           ]
         }
       }

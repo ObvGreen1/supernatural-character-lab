@@ -13,6 +13,66 @@ Kd 1 1 1
 map_Kd ../textures/polished_metal.png
 d 1
 
+newmtl trim_chrome
+Kd 1 1 1
+map_Kd ../textures/trim_chrome.png
+d 1
+
+newmtl lamp_lit
+Kd 1 1 1
+map_Kd ../textures/lamp_lit.png
+d 1
+
+newmtl tail_lit
+Kd 1 1 1
+map_Kd ../textures/tail_lit.png
+d 1
+
+newmtl engine_orange
+Kd 1 1 1
+map_Kd ../textures/engine_orange.png
+d 1
+
+newmtl bay_black
+Kd 1 1 1
+map_Kd ../textures/bay_black.png
+d 1
+
+newmtl manifold
+Kd 1 1 1
+map_Kd ../textures/manifold.png
+d 1
+
+newmtl radiator
+Kd 1 1 1
+map_Kd ../textures/radiator.png
+d 1
+
+newmtl fan
+Kd 1 1 1
+map_Kd ../textures/fan.png
+d 1
+
+newmtl battery
+Kd 1 1 1
+map_Kd ../textures/battery.png
+d 1
+
+newmtl washer_bottle
+Kd 1 1 1
+map_Kd ../textures/washer_bottle.png
+d 1
+
+newmtl wire_red
+Kd 1 1 1
+map_Kd ../textures/wire_red.png
+d 1
+
+newmtl wire_black
+Kd 1 1 1
+map_Kd ../textures/wire_black.png
+d 1
+
 newmtl rubber
 Kd 1 1 1
 map_Kd ../textures/rubber.png

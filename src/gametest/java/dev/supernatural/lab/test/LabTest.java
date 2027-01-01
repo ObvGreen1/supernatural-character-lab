@@ -10,6 +10,7 @@ import dev.supernatural.lab.model.Model;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
+import net.fabricmc.fabric.api.client.gametest.v1.screenshot.TestScreenshotOptions;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -30,14 +31,17 @@ public class LabTest implements FabricClientGameTest {
     @Override
     public void runTest(ClientGameTestContext context) {
         Path configRoot = FabricLoader.getInstance().getConfigDir().resolve("supernatural_character_lab");
+        String extraAsset;
         try {
             writeDemos(configRoot.resolve("assets"));
             copyLegacyModels(configRoot.resolve("models"));
+            extraAsset = copyExtraAsset(configRoot.resolve("assets"));
         } catch (IOException e) {
             throw new AssertionError(e);
         }
         Assets.reload();
         verifyDemos();
+        if (extraAsset != null) reportExtra(extraAsset);
         try (var world = context.worldBuilder().create()) {
             context.waitTicks(60);
             TestServerContext server = world.getServer();
@@ -165,6 +169,8 @@ public class LabTest implements FabricClientGameTest {
                     }
                 }
             }
+
+            if (extraAsset != null) captureExtra(context, server, run, extraAsset);
         }
     }
 
@@ -297,6 +303,178 @@ public class LabTest implements FabricClientGameTest {
                 Files.copy(file, target, StandardCopyOption.REPLACE_EXISTING);
             }
         }
+    }
+
+    /**
+     * Optional extra-asset check: when LAB_ASSET points at an asset folder (for example
+     * {@code run/config/supernatural_character_lab/assets/vehicles/VEH-001}), copy it into this
+     * disposable run config so it is validated, shown in the showcase and captured in close-ups.
+     * The source folder is only read, never modified.
+     */
+    private static String copyExtraAsset(Path assets) throws IOException {
+        String source = System.getenv("LAB_ASSET");
+        if (source == null || source.isBlank()) return null;
+        Path folder = Path.of(source).toAbsolutePath().normalize();
+        String id = folder.getFileName() == null ? "" : folder.getFileName().toString();
+        if (!Files.isDirectory(folder) || !id.matches("[A-Z]{3}-\\d{3}")) {
+            throw new IOException("LAB_ASSET must be an asset folder named like VEH-001: " + source);
+        }
+        String category = Asset.categoryFor(id);
+        if ("unknown".equals(category)) throw new IOException("LAB_ASSET has an unknown ID prefix: " + id);
+        Path target = assets.resolve(category).resolve(id);
+        if (Files.exists(target)) deleteTree(target);
+        try (var walk = Files.walk(folder)) {
+            for (Path file : walk.filter(Files::isRegularFile).toList()) {
+                Path copy = target.resolve(folder.relativize(file).toString());
+                Files.createDirectories(copy.getParent());
+                Files.copy(file, copy, StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
+        return id;
+    }
+
+    private static void deleteTree(Path root) throws IOException {
+        try (var walk = Files.walk(root)) {
+            for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);
+        }
+    }
+
+    private static void reportExtra(String id) {
+        Asset asset = Assets.all().get(id);
+        require(asset != null, id + " missing from registry");
+        Assets.Loaded loaded = Assets.model(id, "default");
+        System.out.println("[LabTest] extra asset " + id + " '" + asset.name() + "' placeholder=" + loaded.placeholder()
+                + " nodes=" + loaded.model().nodes.size() + " meshes=" + loaded.model().meshes
+                + " faces=" + loaded.model().faces.size() + " bounds=" + loaded.bounds()
+                + " materials=" + asset.materials().size() + " animations=" + asset.animationNames()
+                + " problems=" + loaded.problems());
+    }
+
+    /** Standalone close-ups of the asset copied in through LAB_ASSET, framed from its bounds. */
+    private static void captureExtra(ClientGameTestContext context, TestServerContext server, String run, String id) {
+        Asset asset = Assets.all().get(id);
+        Assets.Loaded loaded = Assets.model(id, "default");
+        AssetBounds b = loaded.bounds();
+        String tag = id.toLowerCase(Locale.ROOT);
+        double h = b.horizontalSize();
+        double cy = -60, eye = cy + 1.62;
+        server.runCommand("gamemode spectator @p");
+        server.runCommand("time set noon");
+        server.runCommand("weather clear");
+        context.runOnClient(minecraft -> minecraft.options.fov().set(45));
+        server.runCommand(run + "spasset remove all");
+        server.runCommand("execute as @p at @p run tp @s 0.5 -60 0.5 0 0");
+        server.runCommand("execute as @p at @p rotated 0 0 run spasset spawn " + id);
+        require(previewCount(server) == 1, "spasset spawn " + id + " should spawn one preview");
+        // place() puts the preview 3 + horizontal size blocks ahead of the player along +Z, facing north.
+        double cx = 0.5, cz = 0.5 + 3 + h;
+        Object[][] views = {
+                {"front", 0.0, -1.0, 0.82},
+                {"rear", 0.0, 1.0, 0.82},
+                {"left", -1.0, 0.0, 0.95},
+                {"right", 1.0, 0.0, 0.95},
+                {"front_left", -0.7071, -0.7071, 1.08},
+                {"front_right", 0.7071, -0.7071, 1.08},
+                {"rear_left", -0.7071, 0.7071, 1.08},
+                {"rear_right", 0.7071, 0.7071, 1.08},
+        };
+        for (Object[] v : views) {
+            double dx = (double) v[1], dz = (double) v[2], dist = h * (double) v[3];
+            look(server, cx + dx * dist, cy, cz + dz * dist, yawToward(dx, dz), pitchFrom(eye, cy, b.height(), dist));
+            hdShot(context, tag + "_" + v[0]);
+        }
+        look(server, cx, cy + Math.max(4.0, h * 1.7), cz + 0.01, 0, 87);
+        hdShot(context, tag + "_top");
+        // Open every component that declares an "open" state, then capture from the front-left.
+        StringBuilder opened = new StringBuilder();
+        for (String part : loaded.model().nodes.keySet()) {
+            if (asset.state(part, "open") == null) continue;
+            server.runCommand(run + "spasset component set " + id + " " + part + " open");
+            opened.append(opened.isEmpty() ? "" : ", ").append(part);
+        }
+        System.out.println("[LabTest] opened components of " + id + ": " + opened);
+        double dist = h * 1.08, ox = -0.7071 * dist, oz = -0.7071 * dist;
+        look(server, cx + ox, cy, cz + oz, yawToward(-1, -1), pitchFrom(eye, cy, b.height(), dist));
+        hdShot(context, tag + "_open");
+        // Night shot: emissive lamps should stay bright while the paint darkens.
+        server.runCommand("time set midnight");
+        look(server, cx + ox * 0.8, cy, cz + oz * 0.8, yawToward(-1, -1), pitchFrom(eye, cy, b.height(), dist * 0.8));
+        hdShot(context, tag + "_night");
+        server.runCommand("time set noon");
+        for (String part : opened.toString().split(", ")) {
+            if (!part.isEmpty()) server.runCommand(run + "spasset component set " + id + " " + part + " rest");
+        }
+        captureDetails(context, server, run, id, cx, cz);
+        server.runCommand(run + "spasset remove all");
+    }
+
+    /** Close-ups. Camera and target are {x, height, distance from front bumper} in model inches. */
+    private static void captureDetails(ClientGameTestContext context, TestServerContext server, String run,
+                                       String id, double cx, double cz) {
+        Asset asset = Assets.all().get(id);
+        String tag = id.toLowerCase(Locale.ROOT);
+        String set = run + "spasset component set " + id + " ";
+        if (asset.state("hood", "open") != null) {
+            server.runCommand(set + "hood open");
+            view(context, server, tag + "_engine_bay", cx, cz, 45, -38, 80, -12, 0, 24, 40);
+            view(context, server, tag + "_engine_front", cx, cz, 45, 0, 78, -28, 0, 22, 36);
+            server.runCommand(set + "hood rest");
+        }
+        view(context, server, tag + "_grille_close", cx, cz, 40, -22, 36, -62, -8, 23, 4);
+        view(context, server, tag + "_side_chrome", cx, cz, 40, -135, 48, 62, -38, 27, 105);
+        view(context, server, tag + "_wheel_close", cx, cz, 35, -105, 30, 22, -36, 15, 35);
+        view(context, server, tag + "_interior_front", cx, cz, 80, -9, 47, 121, -12, 31, 75);
+        view(context, server, tag + "_interior_passenger", cx, cz, 80, 20, 44, 101, -18, 29, 76);
+        view(context, server, tag + "_interior_rear", cx, cz, 80, 10, 47, 104, -5, 27, 142);
+        view(context, server, tag + "_interior_window", cx, cz, 45, -105, 55, 80, 0, 32, 108);
+        for (String part : new String[]{"door_fl", "door_rl"}) {
+            if (asset.state(part, "open") != null) server.runCommand(set + part + " open");
+        }
+        view(context, server, tag + "_door_interiors", cx, cz, 55, -125, 58, 165, -30, 25, 90);
+        for (String part : new String[]{"door_fl", "door_rl"}) {
+            if (asset.state(part, "open") != null) server.runCommand(set + part + " rest");
+        }
+        if (asset.state("lights_on", "on") != null) {
+            server.runCommand(set + "lights_on on");
+            server.runCommand(set + "tail_lights_on on");
+            view(context, server, tag + "_lights_day", cx, cz, 45, -105, 55, -130, 0, 24, 40);
+            server.runCommand("time set midnight");
+            view(context, server, tag + "_lights_night_front", cx, cz, 45, 0, 42, -165, 0, 24, 0);
+            view(context, server, tag + "_lights_night_front_left", cx, cz, 45, -125, 55, -125, 0, 24, 45);
+            view(context, server, tag + "_lights_night_rear", cx, cz, 45, 0, 45, 375, 0, 24, 213);
+            server.runCommand(set + "lights_on rest");
+            server.runCommand(set + "tail_lights_on rest");
+            view(context, server, tag + "_lights_off_night", cx, cz, 45, 0, 42, -165, 0, 24, 0);
+            server.runCommand("time set noon");
+        }
+    }
+
+    private static void view(ClientGameTestContext context, TestServerContext server, String name, double cx, double cz,
+                             int fov, double x, double h, double d, double tx, double th, double td) {
+        context.runOnClient(minecraft -> minecraft.options.fov().set(fov));
+        double k = 0.0254, mid = 106.6;
+        double dx = (tx - x) * k, dy = (th - h) * k, dz = (td - d) * k;
+        look(server, cx + x * k, -60 + h * k - 1.62, cz + (d - mid) * k,
+                Math.toDegrees(Math.atan2(-dx, dz)), -Math.toDegrees(Math.atan2(dy, Math.hypot(dx, dz))));
+        hdShot(context, name);
+    }
+
+    private static void hdShot(ClientGameTestContext context, String name) {
+        context.waitTicks(30);
+        context.takeScreenshot(TestScreenshotOptions.of(name).withSize(1920, 1080));
+    }
+
+    /** Yaw that looks from a camera offset (dx, dz) back at the target. */
+    private static double yawToward(double dx, double dz) {
+        return Math.toDegrees(Math.atan2(dx, -dz));
+    }
+
+    private static double pitchFrom(double eyeY, double baseY, double height, double distance) {
+        return Math.toDegrees(Math.atan2(eyeY - (baseY + height * 0.5), distance));
+    }
+
+    private static void look(TestServerContext server, double x, double y, double z, double yaw, double pitch) {
+        server.runCommand("tp @p " + x + " " + y + " " + z + " " + yaw + " " + pitch);
     }
 
     // ---- demo asset generation ----

@@ -38,6 +38,7 @@ def centre(names, motion):
         return np.array(out)
     return pts({}), pts(motion)
 for n, c in A['components'].items():
+    if 'open' not in c['states']: continue
     a, b = centre([n], {n: c['states']['open']['rotation']})
     d = b.mean(0) - a.mean(0)
     if n.startswith('door'): assert d[0]*(-1 if n.endswith('l') else 1) > 0, n+' must swing outward'

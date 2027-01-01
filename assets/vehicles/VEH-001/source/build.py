@@ -85,6 +85,7 @@ def box(g, mat, x0, x1, h0, h1, d0, d1):
 
 def bar(g, mat, path, r=0.5, sides=4, closed=False):
     """Tube swept along a polyline."""
+    if mat == 'chrome': mat, r = 'trim_chrome', max(r, .58)
     path = [np.array(p, float) for p in path]
     if closed: path = path + [path[0]]
     rings = []
@@ -128,6 +129,11 @@ for n in ('front_bumper', 'rear_bumper', 'front_grille', 'headlights', 'rear_lig
 for n in ('front_bench', 'rear_bench', 'dashboard', 'instrument_cluster', 'floor', 'headliner'):
     group(n, 'interior')
 group('steering_wheel', 'interior', (-17, 34, 82))
+group('engine_bay')
+for n in ('engine', 'cooling', 'electrical', 'engine_accessories', 'inner_fenders'):
+    group(n, 'engine_bay')
+group('lights_on')
+group('tail_lights_on')
 for s, sx in (('l', -1), ('r', 1)):
     for fr, hinge in (('f', 62.6), ('r', 107.2)):
         dn = f'door_{fr}{s}'
@@ -356,7 +362,7 @@ for sx in (-1, 1):
     for x in (25.8, 33.4):
         c = (sx*x, 25.8, face_d(x)+.5+lean(25.8))
         lathe('headlights', 'chrome', [(4.0, 1.0), (3.85, -.6), (3.1, -.6), (3.1, .6)], c, (0, 0, 1), 18, -1)
-        lathe('headlights', 'headlight', [(3.1, .1), (2.2, -.55), (0.01, -.85)], c, (0, 0, 1), 18, 1)
+        lathe('headlights', 'headlight', [(3.1, .1), (2.2, -.55), (0.01, -.85)], c, (0, 0, 1), 18, -1)
 # "Chevrolet" script plate, right of centre
 bar('front_grille', 'chrome', [P(6, 26.2, 2.4), P(10, 27.0, 2.4), P(16, 26.4, 2.4)], .45)
 # fender tips and nose panels closing the body ends
@@ -376,10 +382,15 @@ def bumper(g, profile, plan, out_d, xmax=39.4, side_len=None):
     loft(g, 'chrome', cols, lambda c: P(0, c[1]-profile[len(profile)//2][0], out_d))
     for sx, i in ((-1, 0), (1, -1)):
         end = cols[i]
-        wrap = [P(sx*(xmax+.5), p[1], p[2] - out_d*side_len) for p in end]
+        d_end = plan(xmax) - out_d*(side_len+1)
+        wrap = [P(sx*min(39.9, side_x(d_end, p[1])+.9), p[1], d_end) for p in end]
         loft(g, 'chrome', [end, wrap], lambda c: P(sx, c[1]-profile[len(profile)//2][0], 0))
+        for p, q in zip(wrap, wrap[1:]):
+            face(g, 'chrome', [p, q, q - P(sx*3, 0, 0), p - P(sx*3, 0, 0)], P(0, 0, -out_d))
+        face(g, 'chrome', [end[-1], wrap[-1], wrap[-1]-P(sx*3, 0, 0), end[-1]-P(sx*3, 0, 0)], P(0, 1, 0))
+    loft(g, 'chrome', [[c[-1], c[-1] - P(0, 0, out_d*3.5)] for c in cols], lambda c: P(0, 1, 0))
 front_plan = lambda x: 0.0 + 4.6*(abs(x)/39.4)**4 + .5*(abs(x) < 9)
-bumper('front_bumper', [(13, 3.0), (14, .9), (16, 0), (17.3, 1.0), (19, .1), (20.3, .8), (20.6, 2.8)], front_plan, -1, side_len=9)
+bumper('front_bumper', [(13, 2.4), (14.2, .6), (16, 0), (17.3, .35), (19, .05), (20.2, .5), (20.8, 2.0)], front_plan, -1, side_len=9)
 for sx in (-1, 1):
     box('front_bumper', 'amber', *sorted([sx*18, sx*28]), 15.2, 17.2, front_plan(23)-.15, front_plan(23)+1)
     box('front_bumper', 'chrome', *sorted([sx*11, sx*13]), 14, 20.5, -0.0, 2)          # guards
@@ -400,7 +411,7 @@ for sx in (-1, 1):
     bar('rear_lights', 'chrome', ring, .55, closed=True)
     for x in (19.5, 27): bar('rear_lights', 'chrome', [P(sx*x, 25.2, rear_d(x)+.6), P(sx*x, 30.9, rear_d(x)+.6)], .5)
 rear_plan = lambda x: 213.2 - 3.2*(abs(x)/39.4)**4
-bumper('rear_bumper', [(15, 3.4), (16.5, .9), (19, 0), (21, .9), (23, .5), (24, 2.6)], rear_plan, 1, side_len=8)
+bumper('rear_bumper', [(15, 2.6), (16.5, .6), (19, 0), (21, .25), (23, .5), (24, 2.2)], rear_plan, 1, side_len=8)
 for sx in (-1, 1):
     box('rear_bumper', 'chrome', *sorted([sx*9, sx*11]), 15.5, 24.5, 211.4, 213.2)
 box('rear_bumper', 'plate', -6, 6, 16.5, 22.3, 212.6, 213.2)
@@ -415,6 +426,117 @@ for sx in (-1, 1):
     box('body', 'trim_black', *sorted([sx*27, sx*31]), 7.0, 10.4, 52, 137)
 box('body', 'trim_black', -36.5, 36.5, 13.5, 21, 6.5, 7.5)
 box('body', 'trim_black', -36.5, 36.5, 14, 22, 205.5, 206.5)
+
+# ================= engine bay: 327 cu in Turbo-Fire V8, 4-barrel =================
+def prism(g, mat, pts, d0, d1):
+    """Extrudes an (x, h) cross-section from d0 to d1, with end caps."""
+    c = np.mean(np.array(pts, float), axis=0)
+    for (x0, h0), (x1, h1) in zip(pts, pts[1:] + pts[:1]):
+        face(g, mat, [P(x0, h0, d0), P(x1, h1, d0), P(x1, h1, d1), P(x0, h0, d1)], P((x0+x1)/2-c[0], (h0+h1)/2-c[1], 0))
+    for d, o in ((d0, -1), (d1, 1)):
+        for (x0, h0), (x1, h1) in zip(pts, pts[1:] + pts[:1]):
+            face(g, mat, [P(c[0], c[1], d), P(x0, h0, d), P(x1, h1, d)], P(0, 0, o))
+def disc(g, mat, profile, centre, axis=(0, 1, 0), n=20):
+    lathe(g, mat, profile, centre, axis, n, 1)
+    a = P(*axis); c = P(*centre)
+    u = np.cross(a, (0, 1, 0) if abs(a[1]) < .9 else (1, 0, 0)); u /= np.linalg.norm(u); v = np.cross(a, u)
+    for (r, o), end in ((profile[0], -1), (profile[-1], 1)):
+        if r > .05:
+            ring = [c + a*o + r*(u*math.cos(k*2*math.pi/n) + v*math.sin(k*2*math.pi/n)) for k in range(n+1)]
+            for p, q in zip(ring, ring[1:]): face(g, mat, [c + a*o, p, q], a*end)
+
+# block, oil pan, timing cover
+box('engine', 'engine_orange', -7, 7, 15, 23.5, 30, 50)
+box('engine', 'bay_black', -5.5, 5.5, 11.5, 15, 31, 48)
+box('engine', 'engine_orange', -5, 5, 15, 24, 27.6, 30)
+s2 = math.sqrt(.5)
+for sx in (-1, 1):
+    cx, ch = sx*8.3, 25.0
+    pt = lambda s, o: (cx + sx*(s*s2 + o*s2), ch - s*s2 + o*s2)
+    prism('engine', 'engine_orange', [pt(-3.6, -3.6), pt(-3.6, 0), pt(3.6, 0), pt(3.6, -3.6)], 30.5, 49.5)
+    prism('engine', 'engine_orange', [pt(-3.0, 0), pt(-2.4, 2.4), pt(2.4, 2.4), pt(3.0, 0)], 31.5, 48.5)
+    for d in (35, 45):   # valve cover bolts
+        x, h = pt(0, 2.4); box('engine', 'polished_metal', x-.5, x+.5, h-.2, h+.6, d-.5, d+.5)
+    # exhaust manifold and down pipe
+    bar('engine', 'manifold', [P(sx*12.6, 19.2, d) for d in (33, 40, 47)], 1.3, 6)
+    bar('engine', 'manifold', [P(sx*12.6, 19.2, 47), P(sx*11, 14, 52), P(sx*9, 12, 58)], 1.0, 6)
+    # spark plug wires from distributor to each plug
+    for k, d in enumerate((34, 38, 42, 46)):
+        bar('electrical', 'wire_black' if k % 2 else 'wire_red',
+            [P(sx*1.2, 29.6, 49.5), P(sx*(5+k*.5), 30.0, 50-k*.8), P(sx*13.2, 24.6, d+2), P(sx*12.4, 21.2, d)], .28)
+box('engine', 'engine_orange', -5, 5, 23.5, 26, 33, 47)                      # intake manifold
+box('engine', 'polished_metal', -2.8, 2.8, 26, 28.4, 36.5, 43.5)             # four-barrel carburettor
+disc('engine', 'bay_black', [(2.5, 0), (7.6, .2), (7.8, 1.9), (7.0, 2.8), (1.2, 3.1)], (0, 28.3, 40))
+disc('engine', 'chrome', [(1.0, 0), (.9, .5), (.2, .9)], (0, 31.4, 40), n=8)
+box('engine', 'bay_black', -13, -6.5, 29.0, 31.0, 38, 42)                    # air cleaner snorkel
+disc('electrical', 'bay_black', [(2.0, 0), (2.0, 3.2), (2.4, 3.4), (2.2, 6.2), (.4, 6.6)], (0, 23.5, 49.5), n=10)
+disc('electrical', 'polished_metal', [(1.3, 0), (1.3, 4.0), (.6, 4.6)], (5.5, 24.5, 51.5), n=10)   # coil
+
+# belts, pulleys, fan, water pump, alternator
+box('engine_accessories', 'engine_orange', -4, 4, 19, 26, 25.6, 27.6)
+pulleys = (((0, 16.5, 25), 3.4), ((0, 23, 24.6), 2.9), ((-11.5, 25.5, 25.4), 2.2))
+for (c, r) in pulleys:
+    disc('engine_accessories', 'bay_black', [(r, -.7), (r, -.3), (r-.5, 0), (r, .3), (r, .7)], c, (0, 0, 1), 16)
+    disc('engine_accessories', 'polished_metal', [(.8, -1.2), (.8, 0)], c, (0, 0, 1), 8)
+bar('engine_accessories', 'rubber', [P(x, h, 24.8) for x, h in ((-1.8, 13.8), (2.9, 14.7), (3.3, 17.5), (2.8, 23.6), (1.2, 25.6),
+    (-2, 25.4), (-10.6, 27.6), (-13.3, 26.4), (-13.4, 24.4), (-3.2, 15))], .42, 4, closed=True)
+disc('engine_accessories', 'polished_metal', [(3.0, 0), (3.2, 1), (3.2, 4.5), (2.0, 5.2)], (-11.5, 25.5, 26.5), (0, 0, 1), 14)
+box('engine_accessories', 'bay_black', -11, -6.5, 20, 23.5, 28, 30)
+for k in range(5):     # pitched fan blades
+    t = k*2*math.pi/5 + .3
+    rad, tan = P(math.cos(t), math.sin(t), 0), P(-math.sin(t), math.cos(t), 0)
+    c0 = P(0, 22.2, 22.4)
+    face('cooling', 'fan', [c0+rad*1.5-tan*.9, c0+rad*7.6-tan*2.0+P(0,0,-.8), c0+rad*7.6+tan*2.0+P(0,0,.8), c0+rad*1.5+tan*.9], P(0, 0, 1))
+disc('cooling', 'fan', [(1.6, -.6), (1.6, .9)], (0, 22.2, 22.4), (0, 0, 1), 10)
+
+# radiator, support, hoses
+box('cooling', 'radiator', -15, 15, 14.5, 28.6, 15.2, 17.2)
+for h in np.arange(15.8, 28.0, 1.5):
+    box('cooling', 'bay_black', -14.6, 14.6, h, h+.35, 17.2, 17.5)
+box('cooling', 'bay_black', -15.6, 15.6, 28.6, 30.8, 14.6, 18.0)
+box('cooling', 'bay_black', -15.6, 15.6, 12.8, 14.5, 14.6, 18.0)
+for sx in (-1, 1):
+    box('cooling', 'bay_black', *sorted([sx*15.6, sx*19.5]), 13, 31, 13.4, 15.4)
+    box('cooling', 'bay_black', *sorted([sx*19.5, sx*30]), 28.6, 30.4, 12.5, 16.5)
+disc('cooling', 'chrome', [(1.5, 0), (1.6, .7), (.5, 1.0)], (6.5, 30.8, 16.2), n=12)
+bar('cooling', 'rubber', [P(-9, 29.4, 17.8), P(-9, 30.2, 21), P(-5, 29, 27), P(-2.5, 26, 31)], 1.25, 8)
+bar('cooling', 'rubber', [P(10, 15.8, 17.6), P(10, 16.5, 21), P(6, 19, 25), P(3, 20, 27.5)], 1.25, 8)
+for x, x2 in ((4.5, 14), (6.5, 17)):                                          # heater hoses
+    bar('cooling', 'rubber', [P(x, 25, 30), P(x+3, 29.6, 42), P(x2, 29, 55), P(x2, 27, 58)], .75, 6)
+
+# battery (passenger side), washer bottle, firewall equipment
+box('electrical', 'bay_black', 12.5, 20.8, 19.2, 20, 17.5, 28.5)
+box('electrical', 'battery', 13, 20.5, 20, 27.6, 18, 28)
+box('electrical', 'bay_black', 13, 20.5, 27.6, 28.4, 18, 28)
+for x, m in ((14.6, 'wire_red'), (18.8, 'wire_black')):
+    disc('electrical', 'polished_metal', [(.7, 0), (.6, 1.1)], (x, 28.4, 20), n=8)
+    bar('electrical', m, [P(x, 29.6, 20), P(x-1.5, 30.0, 26), P(10, 27, 31), P(8, 18, 34)], .5, 5)
+box('engine_accessories', 'washer_bottle', -20.5, -15, 21, 28.6, 18, 25)
+disc('engine_accessories', 'bay_black', [(1.2, 0), (1.2, .9)], (-17.7, 28.6, 21.5), n=10)
+bar('electrical', 'wire_black', [P(-19, 29, 30), P(-20, 30, 45), P(-18, 30.5, 61.5)], .4, 5)
+bar('electrical', 'wire_red', [P(5.5, 29, 51.5), P(12, 30.5, 55), P(19, 30, 61.5)], .28)
+disc('engine_accessories', 'bay_black', [(4.6, -2.2), (5.0, -1.2), (5.0, 1.6), (3.6, 2.4)], (-15.5, 28.2, 59.5), (0, 0, 1), 18)
+box('engine_accessories', 'polished_metal', -17.3, -13.7, 27.2, 30.2, 51.8, 57.2)
+box('engine_accessories', 'bay_black', -17.6, -13.4, 30.2, 31.0, 52.4, 56.6)
+box('engine_accessories', 'bay_black', 9.5, 20, 21, 31.5, 57.5, 62.3)        # heater blower case
+box('engine_accessories', 'bay_black', -8, -2.5, 29.5, 33, 59.5, 62.3)       # wiper motor
+box('engine_accessories', 'bay_black', -32, 32, 32.6, 33.8, 60.5, 62.3)      # cowl seal lip
+
+# inner fender aprons close off the wheel wells
+for sx in (-1, 1):
+    ds = np.linspace(14, 62.3, 17)
+    loft('inner_fenders', 'bay_black', [[P(sx*21.6, 13, d), P(sx*21.6, top(d)-3.4, d), P(sx*23, top(d)-2.4, d),
+         P(sx*half(d)*.76, top(d)-2.0, d), P(sx*half(d)*.90, top(d)-.6, d)] for d in ds], lambda c: P(-sx, 1, 0))
+    for d in (26, 46):
+        box('inner_fenders', 'polished_metal', *sorted([sx*21.0, sx*21.6]), 27, 28, d, d+1)
+
+# ================= switchable lamps (hidden inside the housings until state "on") =================
+for sx in (-1, 1):
+    for x in (25.8, 33.4):
+        c = (sx*x, 25.8, face_d(x)+.5+lean(25.8))
+        lathe('lights_on', 'lamp_lit', [(3.0, .55), (2.1, .15), (.01, -.05)], c, (0, 0, 1), 18, -1)
+    for a, b in ((11.5, 19), (27.5, 35.5)):
+        loft('tail_lights_on', 'tail_lit', [[P(sx*x, 26.2, rear_d(x)-.5), P(sx*x, 29.8, rear_d(x)-.5)] for x in fx(4, a+.3, b-.3)], lambda c: P(0, 0, 1))
 
 # ================= mirrors =================
 for s, sx in (('l', -1), ('r', 1)):
@@ -493,29 +615,46 @@ def envmap(stops, side=0.0):
     col = np.stack([np.interp(v, [s[0] for s in stops], [s[1][i] for s in stops]) for i in range(3)], 1)
     img = np.repeat(col[:, None, :], 64, 1) + side*np.cos(np.linspace(0, 4*np.pi, 64))[None, :, None]
     return np.dstack([np.clip(img, 0, 255), np.full((64, 64), 255)])
+def paintmap(n=128):
+    """Neutral black (R=G=B). V = surface elevation; U = position across the car, so that
+    upward panels carry two soft lengthwise highlight streaks."""
+    v = np.linspace(0, 1, n)[:, None]; u = np.linspace(0, 1, n)[None, :]
+    base = np.interp(v, [0, .22, .40, .55, .75, 1], [15, 13, 10, 9, 6, 4])
+    g = lambda x, m, s: np.exp(-((x-m)/s)**2)
+    top_w = np.clip((.36-v)/.18, 0, 1)
+    img = base + top_w*(46*g(u, .30, .035) + 46*g(u, .70, .035) + 10*g(u, .50, .12))
+    img = img + 50*g(v, .31, .022) + 62*g(v, .47, .026)     # shoulder and horizon reflections
+    img = np.repeat(np.clip(img, 0, 255)[:, :, None], 3, 2)
+    return np.dstack([img, np.full((n, n), 255)])
 def flat(rgb, a=255, noise=0, seed=1):
     img = np.zeros((16, 16, 4)); img[..., :3] = rgb; img[..., 3] = a
     img[..., :3] += np.random.default_rng(seed).integers(-noise, noise+1, (16, 16, 1)) if noise else 0
     return np.clip(img, 0, 255)
 # v=0 is straight up, v=0.5 horizontal, v=1 straight down
 TEX = {
- 'paint': envmap([(0,(50,55,66)),(.25,(34,38,47)),(.40,(18,20,27)),(.47,(40,45,56)),(.56,(15,16,21)),(.75,(8,8,11)),(1,(4,4,5))]),
+ 'paint': paintmap(),
  'chrome': envmap([(0,(238,244,252)),(.3,(205,214,228)),(.45,(255,255,255)),(.56,(225,226,228)),(.66,(96,94,92)),(.8,(170,165,158)),(1,(110,106,100))], 14),
  'polished_metal': envmap([(0,(190,192,196)),(.5,(165,166,170)),(.6,(105,105,108)),(1,(80,80,82))], 10),
+ 'trim_chrome': envmap([(0,(250,250,250)),(.45,(255,255,255)),(.6,(205,205,205)),(1,(160,160,160))]),
+ 'lamp_lit': flat((255,250,226)), 'tail_lit': flat((255,36,28)), 'engine_orange': flat((214,84,24), noise=8),
+ 'bay_black': flat((30,30,31), noise=3), 'manifold': flat((66,56,50), noise=8), 'radiator': flat((52,54,56), noise=6),
+ 'fan': flat((44,44,46), noise=3), 'battery': flat((24,26,30), noise=3), 'washer_bottle': flat((205,208,196), 200),
+ 'wire_red': flat((150,24,20), noise=4), 'wire_black': flat((18,18,19)),
  'rubber': flat((24,24,25), noise=4), 'wheel': flat((42,43,47), noise=3),
  'glass': flat((125,165,185), 70), 'upholstery': flat((58,54,58), noise=5), 'dashboard': flat((46,44,49), noise=2),
- 'headlight': flat((232,236,220), noise=8), 'taillight': flat((170,12,14), noise=10), 'reverse_lens': flat((205,208,205), noise=8),
+ 'headlight': flat((196,204,208), noise=14), 'taillight': flat((150,10,12), noise=10), 'reverse_lens': flat((205,208,205), noise=8),
  'amber': flat((218,128,22), noise=8), 'trim_black': flat((13,13,14), noise=2), 'carpet': flat((22,21,22), noise=7),
  'headliner': flat((62,60,62), noise=3), 'gauge': flat((196,200,190), noise=6), 'plate': flat((18,28,70), noise=4),
 }
-ENV = {'paint', 'chrome', 'polished_metal'}
+ENV = {'paint', 'chrome', 'trim_chrome', 'polished_metal'}
 MATERIALS = {k: {'type': 'opaque', 'doubleSided': True, 'roughness': .7, 'metallic': 0.0} for k in TEX}
 MATERIALS['paint'].update(roughness=.18, metallic=.35)
 MATERIALS['chrome'].update(roughness=.08, metallic=1.0)
 MATERIALS['polished_metal'].update(roughness=.3, metallic=.9)
 MATERIALS['glass'] = {'type': 'translucent', 'doubleSided': False, 'roughness': .05, 'metallic': 0.0}
-MATERIALS['headlight'] = {'type': 'emissive', 'doubleSided': True}
-MATERIALS['taillight'] = {'type': 'emissive', 'doubleSided': True}
+MATERIALS['trim_chrome'].update(roughness=.08, metallic=1.0)
+MATERIALS['lamp_lit'] = {'type': 'emissive', 'doubleSided': True}
+MATERIALS['tail_lit'] = {'type': 'emissive', 'doubleSided': True}
 
 # ================= write bbmodel =================
 names = list(TEX)
@@ -550,7 +689,9 @@ for gname, g in GROUPS.items():
                     n = n/np.linalg.norm(n)
                     v = math.acos(max(-1, min(1, n[1])))/math.pi
                     u = .5 + .45*n[2]*.9 + .04*n[0]
-                    uv[f'v{i}'] = [round(u*64, 2), round(v*63+.5, 2)]
+                    size = TEX[mat].shape[0]
+                    if mat == 'paint': u = min(.995, max(.005, (float(verts[i][0])+42)/84))
+                    uv[f'v{i}'] = [round(u*size, 2), round(v*(size-1)+.5, 2)]
                 else:
                     p = verts[i]
                     uv[f'v{i}'] = [round(float(p[0]+p[2]*.37) % 15, 2)+.5, round(float(p[1]+p[2]*.21) % 15, 2)+.5]
@@ -578,6 +719,8 @@ def spin(): return {'rotation': [[0, 0, 0, 0], [1, -360, 0, 0]]}
 comps = {'hood': {'states': {'open': {'rotation': [42, 0, 0]}}}, 'trunk': {'states': {'open': {'rotation': [-55, 0, 0]}}},
          'steering_wheel': {'states': {}}}
 del comps['steering_wheel']
+comps['lights_on'] = {'states': {'on': {'position': [0, 0, round(-1.8*U, 3)]}}}
+comps['tail_lights_on'] = {'states': {'on': {'position': [0, 0, round(1.5*U, 3)]}}}
 for s, a in (('l', -62), ('r', 62)):
     for fr in 'fr': comps[f'door_{fr}{s}'] = {'states': {'open': {'rotation': [0, a, 0]}}}
 asset = {'name': '1967 Chevrolet Impala', 'description': '1967 Impala 4-door hardtop (Sport Sedan), black. Status: in progress.',
