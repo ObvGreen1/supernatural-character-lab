@@ -79,3 +79,21 @@ publishing {
 		// retrieving dependencies.
 	}
 }
+
+dependencies {
+	testImplementation "org.junit.jupiter:junit-jupiter:5.13.4"
+	testRuntimeOnly "org.junit.platform:junit-platform-launcher"
+}
+
+test {
+	useJUnitPlatform()
+	testLogging { events "passed", "failed", "skipped" }
+}
+
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = "supernatural_character_lab_test"
+		enableGameTests = true
+	}
+}

@@ -1,39 +1,40 @@
 package dev.supernatural.lab.client;
 
-import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
-import dev.supernatural.lab.*;
-import net.minecraft.client.Minecraft;
+import dev.supernatural.lab.Lab;
+import dev.supernatural.lab.PreviewEntity;
+import dev.supernatural.lab.animation.PoseLibrary;
+import dev.supernatural.lab.asset.Asset;
+import dev.supernatural.lab.asset.AssetBounds;
+import dev.supernatural.lab.asset.Assets;
+import dev.supernatural.lab.client.render.RenderCache;
+import dev.supernatural.lab.model.Model;
+import dev.supernatural.lab.model.material.Material;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
-import net.minecraft.client.renderer.rendertype.RenderTypes;
+import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
-import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.OverlayTexture;
-import net.minecraft.resources.Identifier;
+import net.minecraft.world.phys.AABB;
+import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.util.*;
+import java.util.HashMap;
+import java.util.Map;
 
 public class PreviewRenderer extends EntityRenderer<PreviewEntity, PreviewRenderer.State> {
     public static class State extends EntityRenderState {
-        String asset, variant, pose;
+        String asset, variant, pose, animation;
+        float animationTime;
+        Map<String, String> states;
         float yaw;
     }
 
-    private record Loaded(Model model, List<Identifier> textures) {}
-
-    private static final Map<String, Loaded> CACHE = new HashMap<>();
-    private static final List<Identifier> REGISTERED = new ArrayList<>();
-    private static int generation;
-    private static int nextTexture;
-    private static Identifier white;
+    private record NodeTransform(Matrix4f position, Matrix3f normal) {}
 
     public PreviewRenderer(EntityRendererProvider.Context context) {
         super(context);
@@ -47,84 +48,108 @@ public class PreviewRenderer extends EntityRenderer<PreviewEntity, PreviewRender
     @Override
     public void extractRenderState(PreviewEntity entity, State state, float partialTick) {
         super.extractRenderState(entity, state, partialTick);
-        state.asset = entity.getEntityData().get(PreviewEntity.ASSET);
-        state.variant = entity.getEntityData().get(PreviewEntity.VARIANT);
-        state.pose = entity.getEntityData().get(PreviewEntity.POSE_NAME);
+        state.asset = entity.get(PreviewEntity.ASSET);
+        state.variant = entity.get(PreviewEntity.VARIANT);
+        state.pose = entity.get(PreviewEntity.POSE_NAME);
+        state.animation = entity.animationController().animation();
+        state.animationTime = entity.animationController().time();
+        state.states = Lab.states(entity.get(PreviewEntity.STATES));
         state.yaw = entity.getYRot();
     }
 
-    private static Identifier register(NativeImage image) {
-        Identifier id = Identifier.fromNamespaceAndPath(Lab.MOD_ID, "preview/" + nextTexture++);
-        Minecraft.getInstance().getTextureManager().register(id, new DynamicTexture(id::toString, image));
-        return id;
+    /** Large or animated parts reach outside the collision box, so cull against metadata bounds. */
+    @Override
+    protected AABB getBoundingBoxForCulling(PreviewEntity entity, float partialTick) {
+        Asset asset = Assets.all().get(entity.get(PreviewEntity.ASSET));
+        if (asset == null) return super.getBoundingBoxForCulling(entity, partialTick);
+        Assets.Loaded loaded = Assets.peek(asset.id(), entity.get(PreviewEntity.VARIANT));
+        AssetBounds bounds = (loaded == null ? asset.bounds(null) : loaded.bounds()).centered();
+        // Use the horizontal radius (half diagonal) so any entity yaw keeps the whole model in the
+        // culling box, plus a margin for animated parts that swing beyond the rest pose.
+        double reach = bounds.radiusXZ() + 2;
+        return new AABB(entity.getX() - reach, entity.getY() + bounds.minY() - 2, entity.getZ() - reach,
+                entity.getX() + reach, entity.getY() + bounds.maxY() + 2, entity.getZ() + reach);
     }
 
-    private static Loaded load(String asset, String variant) {
-        if (generation != Slots.generation) {
-            REGISTERED.forEach(Minecraft.getInstance().getTextureManager()::release);
-            REGISTERED.clear();
-            CACHE.clear();
-            generation = Slots.generation;
+    private static Model.Motion motion(Asset asset, State state, Model.Node node) {
+        Model.Motion pose = PoseLibrary.sample(state.pose, node.role(), state.ageInTicks);
+        Vector3f rotation = new Vector3f(pose.rotation());
+        Vector3f position = new Vector3f(pose.position());
+        Vector3f scale = new Vector3f(pose.scale());
+        if (asset != null) {
+            String chosen = state.states.get(node.id());
+            Model.Motion fixed = chosen == null ? null : asset.state(node.id(), chosen);
+            Model.Motion moving = state.animation.isEmpty() ? null
+                    : asset.animate(state.animation, node.id(), state.animationTime);
+            for (Model.Motion extra : new Model.Motion[]{fixed, moving}) {
+                if (extra == null) continue;
+                rotation.add(extra.rotation());
+                position.add(extra.position());
+                scale.mul(extra.scale());
+            }
         }
-        return CACHE.computeIfAbsent(asset + "/" + variant, key -> {
-            if (white == null) {
-                NativeImage image = new NativeImage(1, 1, false);
-                image.setPixel(0, 0, -1);
-                white = register(image);
-            }
-            var file = Slots.file(asset, variant);
-            try {
-                if (Files.exists(file)) {
-                    Model model = Model.load(file);
-                    List<Identifier> textures = new ArrayList<>();
-                    for (byte[] png : model.textures) {
-                        Identifier id = register(NativeImage.read(png));
-                        textures.add(id);
-                        REGISTERED.add(id);
-                    }
-                    return new Loaded(model, textures);
-                }
-            } catch (IOException e) {
-                Lab.LOG.error("Could not load {}: {}", file, e.getMessage());
-            }
-            return new Loaded(Model.placeholder(), List.of());
-        });
-    }
-
-    /** Extra rotation per part. Positive Z swings a hanging limb toward +X, the model's right. */
-    private static Vector3f poseRotation(String role, String pose, float age) {
-        float side = role.equals("arm_right") ? 1 : role.equals("arm_left") ? -1 : 0;
-        if (pose.equals("tpose")) return new Vector3f(0, 0, side * 90);
-        if (side != 0) return new Vector3f(0, 0, side * (3 + 2 * (float) Math.sin(age * 0.08)));
-        if (role.equals("head")) return new Vector3f(0, 6 * (float) Math.sin(age * 0.04), 0);
-        return new Vector3f();
+        return new Model.Motion(rotation, position, scale);
     }
 
     @Override
     public void submit(State state, PoseStack stack, SubmitNodeCollector collector, CameraRenderState camera) {
-        Loaded loaded = load(state.asset, state.variant);
+        RenderCache.Prepared prepared = RenderCache.prepare(state.asset, state.variant);
+        if (prepared == null) {
+            super.submit(state, stack, collector, camera);
+            return;
+        }
+        Asset asset = Assets.all().get(state.asset);
+        Map<Model.Node, Matrix4f> matrices = new HashMap<>();
+        for (Model.Node node : prepared.model().nodes.values()) {
+            Model.transform(node, n -> motion(asset, state, n), matrices);
+        }
+        Map<Model.Node, NodeTransform> transforms = new HashMap<>();
+        for (var entry : matrices.entrySet()) {
+            transforms.put(entry.getKey(), new NodeTransform(entry.getValue(), Model.normalMatrix(entry.getValue())));
+        }
         stack.pushPose();
-        // Blockbench models face north (-Z); turn them to the entity's yaw.
+        // Blockbench models face north (-Z); turn them to the entity yaw.
         stack.rotateDegrees(Axis.YP, 180 - state.yaw);
-        float scale = loaded.model().scale / 16f;
-        stack.scale(scale, scale, scale);
-        for (int t = -1; t < loaded.textures().size(); t++) {
-            final int texture = t;
-            var quads = loaded.model().quads.stream().filter(q -> q.texture() == texture).toList();
-            if (quads.isEmpty()) continue;
-            Identifier id = texture < 0 ? white : loaded.textures().get(texture);
-            collector.submitCustomGeometry(stack, RenderTypes.entityCutout(id), (pose, buffer) -> {
-                Vector3f p = new Vector3f();
-                for (Model.Quad quad : quads) {
-                    Matrix4f m = Model.transform(quad.bones(), role -> poseRotation(role, state.pose, state.ageInTicks));
-                    Vector3f n = m.transformDirection(new Vector3f(quad.normal())).normalize();
+        // Entity origin is the bottom-centre of the bounded model, matching getDimensions().
+        Vector3f shift = prepared.bounds().centeringShift();
+        stack.translate(shift.x, shift.y, shift.z);
+        Vector3f modelScale = asset == null ? new Vector3f(1) : asset.scaleVector();
+        float unit = asset == null ? 1f / 16f : asset.unitsPerBlock();
+        if (asset != null) {
+            stack.translate(asset.offset().x, asset.offset().y, asset.offset().z);
+            if (asset.rotation().z != 0) stack.rotateDegrees(Axis.ZP, asset.rotation().z);
+            if (asset.rotation().y != 0) stack.rotateDegrees(Axis.YP, asset.rotation().y);
+            if (asset.rotation().x != 0) stack.rotateDegrees(Axis.XP, asset.rotation().x);
+        }
+        stack.scale(modelScale.x / unit, modelScale.y / unit, modelScale.z / unit);
+        Matrix4f identity = new Matrix4f();
+        Matrix3f identityNormal = new Matrix3f();
+        for (RenderCache.Batch batch : prepared.batches()) {
+            int textureIndex = batch.texture();
+            Material material = batch.material();
+            var texture = RenderCache.texture(prepared, textureIndex);
+            RenderType type = RenderCache.renderType(material, texture);
+            int light = material.lit() ? 0xF000F0 : state.lightCoords;
+            collector.submitCustomGeometry(stack, type, (pose, buffer) -> {
+                Vector3f p = new Vector3f(), n = new Vector3f();
+                for (Model.Face face : batch.faces()) {
+                    NodeTransform transform = face.node() == null ? null : transforms.get(face.node());
+                    Matrix4f m = transform == null ? identity : transform.position();
+                    Matrix3f normalMatrix = transform == null ? identityNormal : transform.normal();
+                    normalMatrix.transform(face.normal(), n).normalize();
+                    // The entity shader still applies directional shading to full-bright faces; an
+                    // up normal gets the maximum of it, so lamps read equally bright from any side.
+                    if (material.lit()) n.set(0, 1, 0);
+                    int color = material.tint(face.color());
+                    // The buffer takes quads, so a triangle repeats its last corner.
                     for (int i = 0; i < 4; i++) {
-                        m.transformPosition(quad.corners()[i], p);
+                        int k = Math.min(i, face.corners().length - 1);
+                        m.transformPosition(face.corners()[k], p);
                         buffer.addVertex(pose, p.x, p.y, p.z)
-                                .setColor(quad.color())
-                                .setUv(quad.uv()[i][0], quad.uv()[i][1])
+                                .setColor(color)
+                                .setUv(face.uv()[k][0], face.uv()[k][1])
                                 .setOverlay(OverlayTexture.NO_OVERLAY)
-                                .setLight(state.lightCoords)
+                                .setLight(light)
                                 .setNormal(pose, n.x, n.y, n.z);
                     }
                 }
